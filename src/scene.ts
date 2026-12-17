@@ -15,6 +15,7 @@ import {
   OUTER_RADIUS,
   PHASES,
   ROTATION_RADIUS,
+  ZOOM_BASE,
   beltPosition,
   cameraPose,
   cycleAngle,
@@ -1080,6 +1081,12 @@ export function createScene(
       stageHalfH: stage.halfH,
       compact: narrow,
     });
+    // Text scales with the zoom so captions and labels shrink when the camera
+    // pulls back and grow when it pushes in, instead of staying a fixed pixel
+    // size while the diagram changes around them. The home pose (depth 0)
+    // keeps the design size of 1.
+    const textScale = clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
+
     // Lens shift: off-axis projection that centres the diagram's bounding box
     // on the free stage. It is solved once for the home view and reused for
     // every orbit angle, so dragging never nudges the projection around.
@@ -1213,6 +1220,15 @@ export function createScene(
     const stageT = stage.y - stage.halfH;
     const stageB = stage.y + stage.halfH;
 
+    if (!narrow && captions.length) {
+      // Font size follows the zoom, then the measured boxes match the new size.
+      const baseZoom = clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
+      for (const c of captions) {
+        const base = c.el.dataset.body === 'gpt' || c.el.dataset.body === 'claude' ? 12 : 15;
+        const span = c.el.querySelector<HTMLElement>('.phase-text');
+        if (span) span.style.fontSize = `${(base * baseZoom).toFixed(2)}px`;
+      }
+    }
     measureCaptions();
 
     // Model-size tags beside the Qwen belt icons. Each tag sits on the
@@ -1356,6 +1372,19 @@ export function createScene(
     // Body names. Desktop: fixed offsets from each body so nothing jumps:
     // tangential beside the icon (opposite the caption for GPT/Claude), or
     // radially outward for the Qwen belt. Narrow: radial with collision nudge.
+    // Labels and size tags follow the same zoom factor as captions.
+    for (const l of labels) {
+      l.el.style.fontSize = narrow ? '' : `${(10.5 * textScale).toFixed(2)}px`;
+    }
+    for (const t of qwenTags) {
+      t.el.style.fontSize = narrow ? '' : `${(10.5 * textScale).toFixed(2)}px`;
+    }
+    measureLabels();
+    for (const t of qwenTags) {
+      const w = t.el.offsetWidth;
+      if (w > 0) t.w = w + 4;
+    }
+
     const gap = narrow ? 9 : 18;
     const placed: Array<{
       l: LabelEntry;
@@ -1406,7 +1435,7 @@ export function createScene(
         }
       }
       const support = hw * Math.abs(ux) + hh * Math.abs(uy);
-      const reach = iconR + gap + support + (l.id === 'asteroid' ? 16 : 0);
+      const reach = iconR + gap + support + (l.id === 'asteroid' ? 22 : 0);
       const lx = clampN(rawX + ux * reach, stageL + hw + 2, stageR - hw - 2);
       const ly = clampN(rawY + uy * reach, stageT + hh + 2, stageB - hh - 2);
       const onScreen =
@@ -1450,7 +1479,8 @@ export function createScene(
         groups.set(b, arr);
       });
       const capPos = new Map<number, { left: number; top: number }>();
-      for (const [bodyId, idxs] of groups) {
+      const groupList = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+      for (const [bodyId, idxs] of groupList) {
         const own = bodyObs.find((o) => o.id === bodyId);
         if (!own) continue;
         let dx = own.x - cX;
@@ -1490,43 +1520,77 @@ export function createScene(
               if (Math.abs(bx - q.x) < c.w / 2 + tw + pad && Math.abs(by - q.y) < c.h / 2 + th + pad)
                 return true;
             }
+            for (const q of placed) {
+              if (q.show && q.l.id === 'asteroid') {
+                if (Math.abs(bx - q.x) < c.w / 2 + Math.max(q.hw, 70) + pad && Math.abs(by - q.y) < c.h / 2 + q.hh + pad)
+                  return true;
+              }
+            }
+            for (const [oi, op] of capPos) {
+              if (oi === c.i) continue;
+              const oc = captions[oi];
+              if (
+                Math.abs(bx - (op.left + oc.w / 2)) < c.w / 2 + oc.w / 2 + 6 &&
+                Math.abs(by - (op.top + oc.h / 2)) < c.h / 2 + oc.h / 2 + 5
+              )
+                return true;
+            }
+            // Never park a caption on top of its own planet's name.
+            for (const p of placed) {
+              if (!p.show) continue;
+              if (
+                Math.abs(bx - p.x) < c.w / 2 + p.hw + 5 &&
+                Math.abs(by - p.y) < c.h / 2 + p.hh + 4
+              )
+                return true;
+            }
             return false;
           };
           if (hitsBelt(left, top)) {
             const base = Math.atan2(uy, ux);
-            const dirs = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.3, -2.3];
-            for (const d of dirs) {
-              const a = base + d;
-              const sx = Math.cos(a);
-              const sy = Math.sin(a);
-              const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
-              const o2 = own.r + 12 + sup;
-              const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
-              const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
-              if (!hitsBelt(nl, nt)) {
-                left = nl;
-                top = nt;
-                break;
+            const dirs = [0.4, -0.4, 0.8, -0.8, 1.15, -1.15, 1.5, -1.5, 1.9, -1.9, 2.4, -2.4, 2.9, -2.9, Math.PI];
+            let found = false;
+            for (const extra of [0, 0.5, 1, 1.5]) {
+              for (const d of dirs) {
+                const a = base + d;
+                const sx = Math.cos(a);
+                const sy = Math.sin(a);
+                const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
+                const o2 = own.r + 12 + extra * (own.r + sup) + sup;
+                const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
+                const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+                if (!hitsBelt(nl, nt)) {
+                  left = nl;
+                  top = nt;
+                  found = true;
+                  break;
+                }
               }
+              if (found) break;
             }
           }
           if (bodyId === 'asteroid' && hitsBelt(left, top)) {
             // The belt name has no room to slide around; tuck it inward to
             // the clean side of the arc if a size tag drifts into it.
             const base = Math.atan2(uy, ux);
-            for (const d of [0.5, -0.5, 1, -1, 1.5, -1.5, 2.1, -2.1, Math.PI]) {
-              const a = base + d;
-              const sx = Math.cos(a);
-              const sy = Math.sin(a);
-              const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
-              const o2 = own.r + 12 + sup;
-              const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
-              const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
-              if (!hitsBelt(nl, nt)) {
-                left = nl;
-                top = nt;
-                break;
+            let found = false;
+            for (const extra of [0, 0.6, 1.2, 1.8]) {
+              for (const d of [0.5, -0.5, 1, -1, 1.5, -1.5, 2.1, -2.1, Math.PI]) {
+                const a = base + d;
+                const sx = Math.cos(a);
+                const sy = Math.sin(a);
+                const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
+                const o2 = own.r + 12 + extra * (own.r + sup) + sup;
+                const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
+                const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+                if (!hitsBelt(nl, nt)) {
+                  left = nl;
+                  top = nt;
+                  found = true;
+                  break;
+                }
               }
+              if (found) break;
             }
           }
           capPos.set(c.i, { left, top });
@@ -1535,8 +1599,11 @@ export function createScene(
           // outward from the icon: 2x2 for Gemini, a 2-row stack for DeepSeek.
           const cols = idxs.length >= 4 ? 2 : 1;
           const rows = Math.ceil(idxs.length / cols);
-          const cellW = Math.max(...idxs.map((i) => captions[i].w)) + 14;
-          const cellH = Math.max(...idxs.map((i) => captions[i].h)) + 12;
+          // Cells must cover the widest line plus a real gap between columns
+          // and rows, otherwise a tall wrapped caption can spill into the next
+          // column of the grid.
+          const cellW = Math.max(...idxs.map((i) => captions[i].w)) + 20;
+          const cellH = Math.max(...idxs.map((i) => captions[i].h)) + 14;
           const halfW = (cols * cellW) / 2;
           const halfH = (rows * cellH) / 2;
           const support = halfW * Math.abs(dx) + halfH * Math.abs(dy);
@@ -1548,21 +1615,114 @@ export function createScene(
             8 + halfW,
             Math.max(8 + halfW, width - 8 - halfW),
           );
-          const gcy = clampN(
+          let gcy = clampN(
             own.y + dy * off,
             stageT + halfH,
             Math.max(stageT + halfH, stageB - halfH),
           );
+          // The grid must also stay clear of the body names (Gemini's own
+          // name and neighbours) when zoomed in and the text grows. Slide the
+          // whole grid vertically to the nearest clear lane; its rows stay rigid.
+          const gridBox = (cy: number) => {
+            const bx = gcx;
+            const by = cy;
+            const l = bx - halfW;
+            const r = bx + halfW;
+            const t = by - halfH;
+            const b = by + halfH;
+            const hitAny = (x: number, y: number, hw: number, hh: number) =>
+              l < x + hw + 4 && r > x - hw - 4 && t < y + hh + 4 && b > y - hh - 4;
+            for (const p of placed) {
+              if (p.show && hitAny(p.x, p.y, p.hw, p.hh)) return true;
+            }
+            for (const q of qwenFoot) {
+              // The belt's own icons (this grid belongs to Gemini or
+              // DeepSeek) should not sit under the grid either.
+              if (hitAny(q.x, q.y, q.r, q.r)) return true;
+            }
+            for (const q of tagPlaced) {
+              if (hitAny(q.x, q.y, q.el.offsetWidth / 2, q.el.offsetHeight / 2)) return true;
+            }
+            for (const [oi, op] of capPos) {
+              const oc = captions[oi];
+              if (
+                l < op.left + oc.w + 6 &&
+                r + 6 > op.left &&
+                t < op.top + oc.h + 5 &&
+                b + 5 > op.top
+              )
+                return true;
+            }
+            return false;
+          };
+          if (gridBox(gcy)) {
+            const lo = stageT + halfH + 2;
+            const hi = Math.max(lo, stageB - halfH - 2);
+            const step = 6;
+            let best: number | null = null;
+            for (let d = step; d <= hi - lo; d += step) {
+              if (gcy - d >= lo && !gridBox(gcy - d)) {
+                best = gcy - d;
+                break;
+              }
+              if (gcy + d <= hi && !gridBox(gcy + d)) {
+                best = gcy + d;
+                break;
+              }
+            }
+            if (best !== null) gcy = best;
+          }
+          // Lay the grid out, then verify no two cells overlap (wrapped captions
+          // can be taller or wider than the measured cell). Grow the cell
+          // spacing until every pair is clear.
+          let cw = cellW;
+          let ch = cellH;
+          let hw2 = halfW;
+          let hh2 = halfH;
+          let cx2 = gcx;
+          let cy2 = gcy;
+          for (let attempt = 0; attempt < 4; attempt++) {
+            let clash = false;
+            const boxes: Array<[number, number, number, number]> = [];
+            for (let k = 0; k < idxs.length; k++) {
+              const c = captions[idxs[k]];
+              const col = k % cols;
+              const row = Math.floor(k / cols);
+              const left = cx2 + (col - (cols - 1) / 2) * cw - c.w / 2;
+              const top = cy2 + (row - (rows - 1) / 2) * ch - c.h / 2;
+              boxes.push([left, top, left + c.w, top + c.h]);
+            }
+            for (let a = 0; a < boxes.length && !clash; a++) {
+              for (let b = a + 1; b < boxes.length; b++) {
+                const A = boxes[a];
+                const B = boxes[b];
+                if (A[0] < B[2] + 4 && A[2] + 4 > B[0] && A[1] < B[3] + 4 && A[3] + 4 > B[1]) {
+                  clash = true;
+                  break;
+                }
+              }
+            }
+            if (!clash) break;
+            cw += 8;
+            ch += 8;
+            hw2 = (cols * cw) / 2;
+            hh2 = (rows * ch) / 2;
+            cx2 = clampN(own.x + dx * (own.r + 16 + hw2 * Math.abs(dx) + hh2 * Math.abs(dy)), 8 + hw2, Math.max(8 + hw2, width - 8 - hw2));
+            cy2 = clampN(own.y + dy * (own.r + 16 + hw2 * Math.abs(dx) + hh2 * Math.abs(dy)), stageT + hh2, Math.max(stageT + hh2, stageB - hh2));
+          }
           idxs.forEach((ci, k) => {
             const c = captions[ci];
             const col = k % cols;
             const row = Math.floor(k / cols);
-            const left = gcx + (col - (cols - 1) / 2) * cellW - c.w / 2;
-            const top = gcy + (row - (rows - 1) / 2) * cellH - c.h / 2;
+            const left = cx2 + (col - (cols - 1) / 2) * cw - c.w / 2;
+            const top = cy2 + (row - (rows - 1) / 2) * ch - c.h / 2;
             capPos.set(ci, { left, top });
           });
         }
       }
+      // Zoom-driven scale: captions shrink when zoomed out and grow when
+      // zoomed in. Their measured boxes (c.w, c.h) already include this because
+      // the font size is set from the same zoom value before placement.
       for (const c of captions) {
         const pos = capPos.get(c.i) ?? { left: width / 2 - c.w / 2, top: height / 2 - c.h / 2 };
         capPlaced.push({ c, left: pos.left, top: pos.top, align: 'center', visible: true });
@@ -1643,6 +1803,138 @@ export function createScene(
       for (const p of placed) {
         p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         p.l.el.style.opacity = p.show ? '1' : '0';
+      }
+      // The belt name sits in the busy middle of the diagram. If it would
+      // land on top of a caption (possible at the closest zoom on a 1280
+      // screen), slide it out of the caption's box along y.
+      const beltLabel = placed.find((p) => p.l.id === 'asteroid');
+      if (beltLabel && beltLabel.show) {
+        const labelHitsCaption = (bx: number, by: number) => {
+          for (const pc of capPlaced) {
+            if (!pc.visible) continue;
+            const cx = pc.left + pc.c.w / 2;
+            const cy = pc.top + pc.c.h / 2;
+            if (
+              Math.abs(bx - cx) < beltLabel.hw + pc.c.w / 2 + 6 &&
+              Math.abs(by - cy) < beltLabel.hh + pc.c.h / 2 + 5
+            )
+              return true;
+          }
+          return false;
+        };
+        if (labelHitsCaption(beltLabel.x, beltLabel.y)) {
+          let guard = 0;
+          while (labelHitsCaption(beltLabel.x, beltLabel.y) && guard < 12) {
+            beltLabel.y += beltLabel.hh + 8;
+            beltLabel.y = clampN(beltLabel.y, stageT + beltLabel.hh + 2, stageB - beltLabel.hh - 2);
+            if (labelHitsCaption(beltLabel.x, beltLabel.y)) {
+              beltLabel.y -= 2 * (beltLabel.hh + 8);
+              beltLabel.y = clampN(beltLabel.y, stageT + beltLabel.hh + 2, stageB - beltLabel.hh - 2);
+            }
+            guard++;
+          }
+          beltLabel.l.el.style.transform = `translate3d(${beltLabel.x.toFixed(1)}px, ${beltLabel.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        }
+      }
+      // Keep the Qwen size tags clear of every label, including the other
+      // body names. Each tag only moves a few pixels at most; if it would
+      // have to travel far, hide it for that frame rather than let it sit
+      // on top of a name.
+      for (const t of tagPlaced) {
+        const tw = t.el.offsetWidth / 2;
+        const th = t.el.offsetHeight / 2;
+        const startX = t.x;
+        const startY = t.y;
+        const hitsLabel = (x: number, y: number) => {
+          for (const p of placed) {
+            if (!p.show) continue;
+            if (
+              Math.abs(x - p.x) < tw + p.hw + 5 &&
+              Math.abs(y - p.y) < th + p.hh + 4
+            )
+              return true;
+          }
+          return false;
+        };
+        // First try small nudges; if the tag would have to move far (or
+        // runs into another name), hide it for the frame instead of sitting
+        // on top of a label.
+        for (let pass = 0; pass < 4; pass++) {
+          for (const p of placed) {
+            if (!p.show) continue;
+            const ox = tw + p.hw + 5 - Math.abs(t.x - p.x);
+            const oy = th + p.hh + 4 - Math.abs(t.y - p.y);
+            if (ox <= 0 || oy <= 0) continue;
+            if (oy <= ox) {
+              t.y += t.y <= p.y ? -oy : oy;
+            } else {
+              t.x += t.x <= p.x ? -ox : ox;
+            }
+          }
+        }
+        t.x = clampN(t.x, stageL + tw + 2, stageR - tw - 2);
+        t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
+        // Safety net: if a tag is still parked on a label box, slide it the
+        // shortest way out (vertical when possible); it should be rare.
+        if (hitsLabel(t.x, t.y)) {
+          let guard = 0;
+          while (hitsLabel(t.x, t.y) && guard < 10) {
+            t.y += th + 6;
+            t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
+            if (hitsLabel(t.x, t.y)) {
+              t.y -= 2 * (th + 6);
+              t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
+            }
+            guard++;
+          }
+        }
+        void startX;
+        void startY;
+      }
+    }
+    if (!narrow) {
+      // Final tag-vs-tag pass: keep the seven size labels from touching
+      // when the arc is tight.
+      for (let pass = 0; pass < 6; pass++) {
+        for (let a = 0; a < tagPlaced.length; a++) {
+          for (let b = a + 1; b < tagPlaced.length; b++) {
+            const A = tagPlaced[a];
+            const B = tagPlaced[b];
+            if (!A.show || !B.show) continue;
+            const aw = A.el.offsetWidth / 2;
+            const ah = A.el.offsetHeight / 2;
+            const bw = B.el.offsetWidth / 2;
+            const bh = B.el.offsetHeight / 2;
+            const ox = aw + bw + 5 - Math.abs(A.x - B.x);
+            const oy = ah + bh + 4 - Math.abs(A.y - B.y);
+            if (ox <= 0 || oy <= 0) continue;
+            if (oy <= ox) {
+              const d = oy / 2 + 0.5;
+              if (A.y <= B.y) {
+                A.y -= d;
+                B.y += d;
+              } else {
+                A.y += d;
+                B.y -= d;
+              }
+            } else {
+              const d = ox / 2 + 0.5;
+              if (A.x <= B.x) {
+                A.x -= d;
+                B.x += d;
+              } else {
+                A.x += d;
+                B.x -= d;
+              }
+            }
+          }
+        }
+        for (const t of tagPlaced) {
+          const tw = t.el.offsetWidth / 2;
+          const th = t.el.offsetHeight / 2;
+          t.x = clampN(t.x, stageL + tw + 2, stageR - tw - 2);
+          t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
+        }
       }
     }
     for (const t of tagPlaced) {

@@ -120,8 +120,14 @@ export function createOrbit(motion: MotionState): OrbitController {
 
   const releaseInertia = (upAt?: number) => {
     // If the pointer rested before lifting, most of the momentum is gone.
-    if (drag && upAt !== undefined && !motion.reduced) {
-      const idle = Math.max(0, upAt - drag.lastT) / 1000;
+    // Use the event clock or the wall clock, whichever is later in its own
+    // frame: on slow frames the input timestamp can land well before the
+    // last rAF tick, and that gap must not be read as "the pointer rested".
+    if (drag && !motion.reduced) {
+      const now = upAt !== undefined ? upAt : performance.now();
+      const idleEv = Math.max(0, now - drag.lastT) / 1000;
+      const idleWall = Math.max(0, performance.now() - drag.lastT) / 1000;
+      const idle = Math.min(idleEv, idleWall);
       const cool = Math.exp(-idle / INERTIA_TAU);
       velYaw *= cool;
       velElev *= cool;

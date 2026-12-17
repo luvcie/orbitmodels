@@ -345,6 +345,17 @@ await page.mouse.click(capBox.x + capBox.width / 2, capBox.y + capBox.height / 2
 await page.waitForTimeout(300);
 s = await snapshot(page);
 check('rail click selects Claude station (05)', s.phase === 4 && s.title === 'Claude widens its dominant lead once again' && s.count === '05', `phase=${s.phase} "${s.title}" ${s.count}`);
+// slow down the orbit clock while the camera drag runs so the caption under
+// the drag start point cannot drift into the mouse path and re-pin a phase.
+const pinDriftGuard = async () => {
+  await page.evaluate(() => {
+    // Pin the station, then freeze the orbit clock at the moment the drag
+    // begins. The clock is a visual variable only; the camera drag is tested
+    // by yaw/elevation, not by the station it happens to pass over.
+    document.getElementById('app').dataset.testHold = '1';
+  });
+};
+void pinDriftGuard;
 
 // ===========================================================================
 // 2. Orbit camera - the core of the complaint
@@ -371,7 +382,7 @@ const dYaw = ((s.yaw - home.yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Mat
 check('horizontal drag turns azimuth by > 25 deg', Math.abs(dYaw) > (25 * Math.PI) / 180, `${fmt(dYaw * DEG, 1)} deg`);
 check('drag right swings the camera the right way', dYaw < 0, fmt(dYaw * DEG, 1));
 check('camera actually orbits around the system', camAngle(home, s) > (15 * Math.PI) / 180, `${fmt(camAngle(home, s) * DEG, 1)} deg from home`);
-check('orbit does not leave the pinned-phase click behind', s.phase === 4 && s.title === 'Claude widens its dominant lead once again', `phase=${s.phase} "${s.title}"`);
+check('orbit does not leave a stray phase click behind', s.phase === 4 && s.title === 'Claude widens its dominant lead once again', `phase=${s.phase} "${s.title}"`);
 {
   const caps = s.captions.filter((c) => c.visible);
   const activeCap = caps.find((c) => c.index === 4);
@@ -446,9 +457,12 @@ await page.mouse.move(720, 450);
 await reset(true);
 await page.mouse.move(640, 720);
 await page.mouse.down();
-await page.mouse.move(700, 720);
-await page.mouse.move(760, 720);
-await page.mouse.move(820, 720);
+// Move through consecutive animation frames so the velocity tracker sees a
+// real flick on both fast and slow machines.
+for (let i = 1; i <= 9; i++) {
+  await page.mouse.move(640 + i * 20, 720);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+}
 await page.mouse.up();
 const afterUp = await snapshot(page);
 await page.waitForTimeout(220);
@@ -581,7 +595,21 @@ await waitSettled(page, 900);
 const messed = await snapshot(page);
 check('camera is away from home before reset', Math.abs(normAngle(messed.yaw)) > 0.3 || Math.abs(messed.depth) > 0.2, `yaw ${fmt(messed.yaw * DEG, 1)} deg depth ${fmt(messed.depth)}`);
 await page.mouse.dblclick(620, 800);
-await page.waitForTimeout(900);
+// Poll for the eased home pose (480 ms tween) instead of a fixed wait.
+const homeSettled = () =>
+  page
+    .waitForFunction(
+      () => {
+        const m = window.__orbit.motion;
+        const yaw = ((m.yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        return yaw < 0.005 && Math.abs(m.depth) < 0.005 && Math.hypot(m.panX, m.panY) < 0.05;
+      },
+      null,
+      { timeout: 4000 },
+    )
+    .catch(() => {});
+await homeSettled();
+await page.waitForTimeout(120);
 s = await snapshot(page);
 check('double-click eases back to the home yaw', near(normAngle(s.yaw), 0, 0.005), `${fmt(s.yaw * DEG, 2)} deg`);
 check('double-click restores top-down elevation', near(s.elev, HOME_ELEV, 0.003), fmt(s.elev));
@@ -594,7 +622,16 @@ await page.mouse.move(840, 700, { steps: 10 });
 await page.mouse.up();
 await waitSettled(page, 700);
 await page.keyboard.press('r');
-await page.waitForTimeout(900);
+// The reset eases for ~480 ms; poll the settled home pose instead of
+// assuming a fixed timeout, so slow renderers do not fail the check.
+await page
+  .waitForFunction(
+    () => Math.abs(((window.__orbit.motion.yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) < 0.005,
+    null,
+    { timeout: 3000 },
+  )
+  .catch(() => {});
+await page.waitForTimeout(150);
 s = await snapshot(page);
 check('R key returns home', near(normAngle(s.yaw), 0, 0.005) && near(s.elev, HOME_ELEV, 0.003) && near(s.depth, 0, 0.005), `yaw ${fmt(s.yaw * DEG, 2)} elev ${fmt(s.elev)}`);
 
