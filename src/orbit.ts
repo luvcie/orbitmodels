@@ -60,7 +60,7 @@ const PAN_SNAP = 0.002;
 const MIN_PAN_SIN = 0.18;
 const CLICK_SLOP = 5;
 const TAP_SLOP = 5;
-const DOUBLE_TAP_MS = 360;
+const DOUBLE_TAP_MS = 650;
 const DOUBLE_TAP_PX = 36;
 const RESET_MS = 480;
 

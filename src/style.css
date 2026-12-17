@@ -101,9 +101,9 @@ button {
   right: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 24px;
-  padding: 24px var(--margin) 0;
+  padding: 20px var(--margin) 0;
   pointer-events: none;
 }
 
@@ -135,37 +135,28 @@ button {
   transform: rotate(-24deg) scaleY(0.42);
 }
 
-/* Segmented switch bank: square, 1px rule, no blur. */
+/* Two bare icon buttons: pause/play and sound. No labels, no box. */
 .controls {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 4px;
   flex: none;
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--r-plate);
   pointer-events: auto;
 }
 
 .switch {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  width: 40px;
   height: 40px;
-  padding: 0 16px;
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  padding: 0;
   color: var(--ink-3);
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.switch + .switch {
-  border-left: 1px solid var(--rule-strong);
+  transition: color 0.15s ease;
 }
 
 .switch:hover {
   color: var(--ink);
-  background: var(--sky-lift);
 }
 
 .switch:focus-visible {
@@ -193,7 +184,16 @@ button {
 }
 
 .switch[aria-pressed='true'] .pause-glyph i {
-  background: var(--amber);
+  display: none;
+}
+
+.switch[aria-pressed='true'] .pause-glyph::after {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 8px solid var(--amber);
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
 }
 
 .eq {
@@ -309,7 +309,7 @@ button {
    numbers. scene.ts places them each frame. */
 @media (min-width: 901px) {
   .phase-step {
-    max-width: 200px;
+    max-width: 190px;
     padding: 0;
     border: none;
     background: none;
@@ -317,6 +317,12 @@ button {
     text-shadow:
       0 1px 4px rgba(2, 4, 9, 0.95),
       0 0 14px rgba(2, 4, 9, 0.9);
+  }
+
+  .phase-step[data-body='gpt'],
+  .phase-step[data-body='claude'] {
+    max-width: 120px;
+    font-size: 12px;
   }
 
   .phase-step.is-active {
@@ -463,18 +469,11 @@ button {
   color: var(--ink-2);
 }
 
-.footnote-meta {
-  margin-left: auto;
-}
-
-.footnote-meta::before {
-  content: none !important;
-}
 
 /* ------------------------------------------------------------ narrow layout
    Captions collapse into one voice: the active station's line sits under the
    diagram, with the eight station numbers as a quiet index beneath it. */
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   :root {
     --margin: 20px;
   }
@@ -557,10 +556,6 @@ button {
     font-size: 10px;
     white-space: nowrap;
     overflow: hidden;
-  }
-
-  .footnote-meta {
-    display: none;
   }
 
   .footnote > span:not(:first-child) {

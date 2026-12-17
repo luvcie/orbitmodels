@@ -102,9 +102,8 @@ export const CENTER_X = 44;
 export const CENTER_Z = -30;
 
 export const OUTER_RADIUS = 76;
-export const INNER_RADIUS = 30;
-export const MID_RADIUS = 18;
-export const ROTATION_RADIUS = 11;
+export const INNER_RADIUS = 56;
+export const ROTATION_RADIUS = 16;
 
 /** Depth/width ratio of the orbital plane. Close to a circle seen from above. */
 export const ORBIT_Z = 0.82;
@@ -158,7 +157,7 @@ export function outerPosition(time: number): Vec3 {
 }
 
 export function geminiOuterPosition(time: number): Vec3 {
-  const a = -Math.PI / 2 + cycleAngle(time);
+  const a = -Math.PI / 2 - 0.15 + cycleAngle(time);
   const r = INNER_RADIUS;
   return {
     x: CENTER_X + Math.cos(a) * r,
@@ -169,7 +168,7 @@ export function geminiOuterPosition(time: number): Vec3 {
 
 /** Qwen models sit in a belt arc trailing the DeepSeek orbit. */
 export function qwenPosition(which: number, time: number): Vec3 {
-  const a = 0.42 + cycleAngle(time);
+  const a = 1.0 + cycleAngle(time);
   const arc = [0.36, 0.22, 0.1, -0.04][which] ?? 0;
   const r = 35 + which * 2.2;
   const phase = a + arc;
@@ -181,7 +180,7 @@ export function qwenPosition(which: number, time: number): Vec3 {
 }
 
 export function beltPosition(time: number): Vec3 {
-  const a = 0.42 + cycleAngle(time) - 0.18;
+  const a = 1.0 + cycleAngle(time) - 0.18;
   const r = 37;
   return {
     x: CENTER_X + Math.cos(a) * r,
@@ -191,8 +190,8 @@ export function beltPosition(time: number): Vec3 {
 }
 
 export function satellitePosition(time: number): Vec3 {
-  const a = 0.42 + cycleAngle(time) + 2.0;
-  const r = 54;
+  const a = -0.45 + cycleAngle(time);
+  const r = 62;
   return {
     x: CENTER_X + Math.cos(a) * r,
     y: 8.0 + Math.sin(time * 0.17) * 0.8,
@@ -202,7 +201,7 @@ export function satellitePosition(time: number): Vec3 {
 
 /** GPT orbits the "Rotation" centre in a tight ring. */
 export function gptPosition(time: number): Vec3 {
-  const a = -Math.PI / 2 + (time / 16) * TAU;
+  const a = -1.15 + cycleAngle(time);
   const r = ROTATION_RADIUS;
   return {
     x: CENTER_X + Math.cos(a) * r,
@@ -211,10 +210,10 @@ export function gptPosition(time: number): Vec3 {
   };
 }
 
-/** Claude rides the middle ring, drifting slowly around the Rotation core. */
+/** Claude rides the same Rotation ring as GPT, opposite it on the circle. */
 export function claudePosition(time: number): Vec3 {
-  const a = time * 0.09;
-  const r = MID_RADIUS;
+  const a = Math.PI / 2 + 1.0 + cycleAngle(time);
+  const r = ROTATION_RADIUS;
   return {
     x: CENTER_X + Math.cos(a) * r,
     y: 1.8,

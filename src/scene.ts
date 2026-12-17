@@ -8,7 +8,6 @@ import {
   CENTER_X,
   CENTER_Z,
   INNER_RADIUS,
-  MID_RADIUS,
   ORBIT_PERIOD,
   ORBIT_Z,
   OUTER_RADIUS,
@@ -28,7 +27,7 @@ import {
   type Vec3,
 } from './orbitSystem';
 
-type IconKey = keyof typeof icons | 'knot';
+type IconKey = keyof typeof icons;
 
 /** World-space diameters of the picking targets, matching LABEL_DEFS sizes. */
 const BODY_SIZES: Record<BodyId, number> = {
@@ -87,7 +86,7 @@ const LABEL_DEFS: Array<{
   { id: 'claude', offsetX: 0, offsetY: 0, caption: 'Claude', size: 8.2 },
   { id: 'gpt', offsetX: 0, offsetY: 0, caption: 'GPT', size: 6.8 },
   { id: 'satellite', offsetX: 0, offsetY: 0, caption: 'Grok', size: 8.0 },
-  { id: 'asteroid', offsetX: 0, offsetY: 0, caption: 'Qwen belt · 0.5B → 72B', size: 4 },
+  { id: 'asteroid', offsetX: 0, offsetY: 0, caption: 'Qwen Asteroid Belt', size: 4 },
 ];
 
 const ICON_COLORS: Record<IconKey, string> = {
@@ -98,37 +97,12 @@ const ICON_COLORS: Record<IconKey, string> = {
   x: '#f4f1e8',
   anthropic: '#e0855f',
   google: '#8ab4f8',
-  knot: '#efe7d6',
+  openai: '#f4f1e8',
 };
-
-/** Six interlocking petals for GPT (simple-icons has no OpenAI mark). */
-function drawKnot(ctx: CanvasRenderingContext2D) {
-  ctx.save();
-  ctx.translate(12, 12);
-  for (let k = 0; k < 6; k++) {
-    ctx.save();
-    ctx.rotate((k * Math.PI) / 3 + Math.PI / 6);
-    ctx.beginPath();
-    ctx.roundRect(-2.05, -9.6, 4.1, 11.0, 2.05);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(-2.05, -7.55, 2.05, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(2.05, -7.55, 2.05, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.restore();
-}
 
 /** Fill the current 24-unit glyph box with `key`'s mark. */
 function fillGlyph(ctx: CanvasRenderingContext2D, key: IconKey) {
-  if (key === 'knot') {
-    drawKnot(ctx);
-    return;
-  }
-  ctx.fill(new Path2D(icons[key as keyof typeof icons].path));
+  ctx.fill(new Path2D(icons[key].path));
 }
 
 /** Renders a simple-icons 24x24 path into a canvas, for use as a sprite. */
@@ -264,6 +238,8 @@ export interface SceneHandle {
   projectPoint(x: number, y: number, z: number): { x: number; y: number } | null;
   /** Simulation clock in seconds (stops with Pause, slows under reduced motion). */
   time(): number;
+  /** Jump the orbit clock to a time, used by the verification sweep. */
+  setTime(time: number): void;
   /** Active station and pin target; null lets both follow the scene clock. */
   setStation(index: number | null): void;
   debugStage(): StageDebug;
@@ -468,7 +444,6 @@ export function createScene(
   const ringDefs = [
     { radius: OUTER_RADIUS, zScale: ORBIT_Z, y: 2.2, phase: -Math.PI / 2, opacity: 0.62, tint: '#86a6ff' },
     { radius: INNER_RADIUS, zScale: ORBIT_Z, y: 1.0, phase: -Math.PI / 2, opacity: 0.4 },
-    { radius: MID_RADIUS, zScale: ORBIT_Z, y: 1.9, phase: -Math.PI / 2, opacity: 0.2 },
     { radius: ROTATION_RADIUS, zScale: ORBIT_Z, y: 2.1, phase: -Math.PI / 2, opacity: 0.36 },
   ];
 
@@ -611,7 +586,7 @@ export function createScene(
 
   const deepseek = spinSprite('deepseek', 9.2);
   const claude = spinSprite('claude', 8.2);
-  const gpt = spinSprite('knot', 6.8);
+  const gpt = spinSprite('openai', 6.8);
   iconGroup.add(deepseek, claude, gpt);
   // DeepSeek sweeps a faint comet tail behind it along the outer ring.
   const tailCount = 26;
@@ -867,6 +842,7 @@ export function createScene(
     el.type = 'button';
     el.className = 'phase-step';
     el.dataset.index = String(i);
+    el.dataset.body = PHASE_BODY[i] ?? 'gpt';
     el.dataset.align = 'center';
     el.innerHTML = `<span class="phase-index">${String(i + 1).padStart(2, '0')}</span><span class="phase-text">${phase.title}</span>`;
     el.addEventListener('click', () => hooks.onStation(i));
@@ -942,7 +918,7 @@ export function createScene(
   function measureUi() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    narrow = w <= 900;
+    narrow = w <= 1100;
     const mast = mastheadEl?.getBoundingClientRect();
     const foot = footnoteEl?.getBoundingClientRect();
     measureCaptions();
@@ -1202,6 +1178,7 @@ export function createScene(
     const stageT = stage.y - stage.halfH;
     const stageB = stage.y + stage.halfH;
 
+    measureCaptions();
     // Station captions (desktop): all eight are on screen at once, each one
     // attached to the body its station talks about and orbiting with it.
     // Captions for the same body fan out around it, then every box is pushed
@@ -1228,118 +1205,85 @@ export function createScene(
         const r = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
         bodyObs.push({ id: l.id, x: bx, y: by, r: l.id === 'asteroid' ? Math.max(r, 58) : r });
       }
-      const groupTotal = new Map<string, number>();
-      for (const c of captions) {
+      const groups = new Map<BodyId, number[]>();
+      captions.forEach((c) => {
         const b = PHASE_BODY[c.i] ?? 'gpt';
-        groupTotal.set(b, (groupTotal.get(b) ?? 0) + 1);
-      }
-      const groupSeen = new Map<string, number>();
-      const boxes = captions.map((c) => {
-        const b = PHASE_BODY[c.i] ?? 'gpt';
-        const own = bodyObs.find((o) => o.id === b);
-        const cw = c.w;
-        const ch = c.h;
-        let left = width / 2 - cw / 2;
-        let top = height / 2 - ch / 2;
-        if (own) {
-          let dx = own.x - cX;
-          let dy = own.y - cY;
-          const len = Math.hypot(dx, dy);
-          if (len < 2) {
-            dx = 0;
-            dy = -1;
-          } else {
-            dx /= len;
-            dy /= len;
-          }
-          const n = groupTotal.get(b) ?? 1;
-          const k = groupSeen.get(b) ?? 0;
-          groupSeen.set(b, k + 1);
-          const spread = n === 1 ? 0 : n === 2 ? 0.85 : 2.0;
-          const ang = Math.atan2(dy, dx) + (n === 1 ? 0 : -spread / 2 + (spread * k) / (n - 1));
-          const ux = Math.cos(ang);
-          const uy = Math.sin(ang);
-          const support = (cw / 2) * Math.abs(ux) + (ch / 2) * Math.abs(uy);
-          // Shared bodies (Gemini, DeepSeek) leave a channel just outside the
-          // icon for its small name label before the fan of captions starts.
-          const off = own.r + 14 + 15 + support + 2 + (n > 1 ? 30 : 0);
-          left = own.x + ux * off - cw / 2;
-          top = own.y + uy * off - ch / 2;
-        }
-        return { c, left, top };
+        const arr = groups.get(b) ?? [];
+        arr.push(c.i);
+        groups.set(b, arr);
       });
-      const avoidBodies = () => {
-        for (const bx of boxes) {
-          const cw = bx.c.w;
-          const ch = bx.c.h;
-          for (const ob of bodyObs) {
-            const nearX = clampN(ob.x, bx.left, bx.left + cw);
-            const nearY = clampN(ob.y, bx.top, bx.top + ch);
-            const d = Math.hypot(ob.x - nearX, ob.y - nearY);
-            if (d >= ob.r + 8) continue;
-            const ccx = bx.left + cw / 2;
-            const ccy = bx.top + ch / 2;
-            let vx = ccx - ob.x;
-            let vy = ccy - ob.y;
-            const vl = Math.hypot(vx, vy);
-            if (vl < 1) {
-              vx = 0;
-              vy = -1;
-            } else {
-              vx /= vl;
-              vy /= vl;
-            }
-            const push = Math.max(10, ob.r + 10 - d);
-            bx.left += vx * push;
-            bx.top += vy * push;
-          }
-          bx.left = clampN(bx.left, 8, Math.max(8, width - cw - 8));
-          bx.top = clampN(bx.top, stageT, Math.max(stageT, stageB - ch));
+      const capPos = new Map<number, { left: number; top: number }>();
+      for (const [bodyId, idxs] of groups) {
+        const own = bodyObs.find((o) => o.id === bodyId);
+        if (!own) continue;
+        let dx = own.x - cX;
+        let dy = own.y - cY;
+        const len = Math.hypot(dx, dy);
+        if (len < 2) {
+          dx = 0;
+          dy = -1;
+        } else {
+          dx /= len;
+          dy /= len;
         }
-      };
-      for (let pass = 0; pass < 8; pass++) {
-        avoidBodies();
-        for (let i = 0; i < boxes.length; i++) {
-          for (let j = i + 1; j < boxes.length; j++) {
-            const a = boxes[i];
-            const b = boxes[j];
-            const ox = Math.min(a.left + a.c.w, b.left + b.c.w) - Math.max(a.left, b.left);
-            const oy = Math.min(a.top + a.c.h, b.top + b.c.h) - Math.max(a.top, b.top);
-            if (ox <= -8 || oy <= -8) continue;
-            const padX = ox + 10;
-            const padY = oy + 10;
-            if (padX < padY) {
-              const dir = a.left + a.c.w / 2 <= b.left + b.c.w / 2 ? 1 : -1;
-              a.left -= (dir * padX) / 2;
-              b.left += (dir * padX) / 2;
-            } else {
-              const dir = a.top + a.c.h / 2 <= b.top + b.c.h / 2 ? 1 : -1;
-              a.top -= (dir * padY) / 2;
-              b.top += (dir * padY) / 2;
-            }
-            a.left = clampN(a.left, 8, Math.max(8, width - a.c.w - 8));
-            b.left = clampN(b.left, 8, Math.max(8, width - b.c.w - 8));
-            a.top = clampN(a.top, stageT, Math.max(stageT, stageB - a.c.h));
-            b.top = clampN(b.top, stageT, Math.max(stageT, stageB - b.c.h));
-          }
+        if (idxs.length === 1) {
+          const c = captions[idxs[0]];
+          // Single-caption bodies put their line radially outward, like the
+          // text sitting next to the planet in the source diagram.
+          const ux = dx;
+          const uy = dy;
+          const support = (c.w / 2) * Math.abs(ux) + (c.h / 2) * Math.abs(uy);
+          const off = own.r + 12 + support;
+          const left = clampN(own.x + ux * off - c.w / 2, 8, Math.max(8, width - c.w - 8));
+          const top = clampN(own.y + uy * off - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+          capPos.set(c.i, { left, top });
+        } else {
+          // Shared bodies (Gemini x4, DeepSeek x2) get a tidy grid placed
+          // outward from the icon: 2x2 for Gemini, a 2-row stack for DeepSeek.
+          const cols = idxs.length >= 4 ? 2 : 1;
+          const rows = Math.ceil(idxs.length / cols);
+          const cellW = Math.max(...idxs.map((i) => captions[i].w)) + 14;
+          const cellH = Math.max(...idxs.map((i) => captions[i].h)) + 12;
+          const halfW = (cols * cellW) / 2;
+          const halfH = (rows * cellH) / 2;
+          const support = halfW * Math.abs(dx) + halfH * Math.abs(dy);
+          const off = own.r + 16 + support;
+          // Clamp the whole grid, not each caption, so rows and columns stay
+          // rigid and can never collapse onto each other near a stage edge.
+          const gcx = clampN(
+            own.x + dx * off,
+            8 + halfW,
+            Math.max(8 + halfW, width - 8 - halfW),
+          );
+          const gcy = clampN(
+            own.y + dy * off,
+            stageT + halfH,
+            Math.max(stageT + halfH, stageB - halfH),
+          );
+          idxs.forEach((ci, k) => {
+            const c = captions[ci];
+            const col = k % cols;
+            const row = Math.floor(k / cols);
+            const left = gcx + (col - (cols - 1) / 2) * cellW - c.w / 2;
+            const top = gcy + (row - (rows - 1) / 2) * cellH - c.h / 2;
+            capPos.set(ci, { left, top });
+          });
         }
       }
-      avoidBodies();
-      for (const bx of boxes) {
-        capPlaced.push({ c: bx.c, left: bx.left, top: bx.top, align: 'center', visible: true });
-      }
-      for (const pc of capPlaced) {
-        if (pc.c.el.dataset.align !== 'center') pc.c.el.dataset.align = 'center';
-        pc.c.el.style.transform = `translate3d(${pc.left.toFixed(1)}px, ${pc.top.toFixed(1)}px, 0)`;
-        pc.c.el.style.opacity = '1';
-        pc.c.el.style.pointerEvents = '';
+      for (const c of captions) {
+        const pos = capPos.get(c.i) ?? { left: width / 2 - c.w / 2, top: height / 2 - c.h / 2 };
+        capPlaced.push({ c, left: pos.left, top: pos.top, align: 'center', visible: true });
+        if (c.el.dataset.align !== 'center') c.el.dataset.align = 'center';
+        c.el.style.transform = `translate3d(${pos.left.toFixed(1)}px, ${pos.top.toFixed(1)}px, 0)`;
+        c.el.style.opacity = '1';
+        c.el.style.pointerEvents = '';
       }
     }
 
-    // Body names: pushed radially away from the projected system centre,
-    // clamped to the free stage, nudged apart where they collide with each
-    // other or with a caption, and hidden when off screen.
-    const gap = narrow ? 9 : 13;
+    // Body names. Desktop: fixed offsets from each body so nothing jumps:
+    // tangential beside the icon (opposite the caption for GPT/Claude), or
+    // radially outward for the Qwen belt. Narrow: radial with collision nudge.
+    const gap = narrow ? 9 : 18;
     const placed: Array<{
       l: LabelEntry;
       x: number;
@@ -1356,7 +1300,6 @@ export function createScene(
       const rawX = (tmpV.x * 0.5 + 0.5) * width;
       const rawY = (-tmpV.y * 0.5 + 0.5) * height;
       const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
-      // Satellite is a Group (no meaningful scale): use its declared icon size.
       const sizeW =
         l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
       const iconR = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
@@ -1372,23 +1315,33 @@ export function createScene(
       }
       const hw = Math.min(l.width || 80, 200) * 0.5;
       const hh = 9;
-      // Push the label box fully clear of its own icon along the radial ray: the
-      // box's support along (dx, dy) is hw*|dx| + hh*|dy|, so centring the box
-      // past iconR + gap + support keeps every edge off the sprite.
-      const support = hw * Math.abs(dx) + hh * Math.abs(dy);
+      let ux = dx;
+      let uy = dy;
+      if (!narrow) {
+        if (l.id === 'asteroid') {
+          ux = dx;
+          uy = dy;
+        } else if (l.id === 'gemini') {
+          // Gemini's name sits on the side away from the GPT caption.
+          ux = dy;
+          uy = -dx;
+        } else {
+          ux = -dy;
+          uy = dx;
+        }
+      }
+      const support = hw * Math.abs(ux) + hh * Math.abs(uy);
       const reach = iconR + gap + support + (l.id === 'asteroid' ? 14 : 0);
-      const lx = clampN(rawX + dx * reach, stageL + hw + 2, stageR - hw - 2);
-      const ly = clampN(rawY + dy * reach, stageT + hh + 2, stageB - hh - 2);
+      const lx = clampN(rawX + ux * reach, stageL + hw + 2, stageR - hw - 2);
+      const ly = clampN(rawY + uy * reach, stageT + hh + 2, stageB - hh - 2);
       const onScreen =
         ndcZ < 1 && ndcZ > -1 && rawX > 0 && rawX < width && rawY > 0 && rawY < height;
       const hidden =
         !onScreen || Math.hypot(lx - cX, ly - cY) < Math.max(30, iconR + 12);
       placed.push({ l, x: lx, y: ly, hw, hh, show: !hidden });
     }
-    // Fixed obstacles for the nudge: visible captions (or the narrow caption
-    // band) stay put while body names slide out of their way.
-    const fixed: Array<{ x: number; y: number; hw: number; hh: number }> = [];
     if (narrow) {
+      const fixed: Array<{ x: number; y: number; hw: number; hh: number }> = [];
       if (captionBand.visible) {
         fixed.push({
           x: (captionBand.left + captionBand.right) / 2,
@@ -1397,58 +1350,53 @@ export function createScene(
           hh: (captionBand.bottom - captionBand.top) / 2 + 6,
         });
       }
-    } else {
-      for (const pc of capPlaced) {
-        if (!pc.visible) continue;
-        fixed.push({
-          x: pc.left + pc.c.w / 2,
-          y: pc.top + pc.c.h / 2,
-          hw: pc.c.w / 2 + 5,
-          hh: pc.c.h / 2 + 5,
-        });
-      }
-    }
-    for (let pass = 0; pass < 5; pass++) {
-      for (let i = 0; i < placed.length; i++) {
-        const a = placed[i];
-        if (!a.show) continue;
-        for (const b of fixed) {
-          const ox = a.hw + b.hw - Math.abs(a.x - b.x);
-          const oy = a.hh + b.hh - Math.abs(a.y - b.y);
-          if (ox <= 0 || oy <= 0) continue;
-          a.y = clampN(
-            a.y + (a.y <= b.y ? -(oy + 0.5) : oy + 0.5),
-            stageT + a.hh + 2,
-            stageB - a.hh - 2,
-          );
-        }
-        for (let j = i + 1; j < placed.length; j++) {
-          const b = placed[j];
-          if (!b.show) continue;
-          const ox = a.hw + b.hw + 8 - Math.abs(a.x - b.x);
-          const oy = a.hh + b.hh + 4 - Math.abs(a.y - b.y);
-          if (ox <= 0 || oy <= 0) continue;
-          const push = oy / 2 + 0.5;
-          if (a.y <= b.y) {
-            a.y -= push;
-            b.y += push;
-          } else {
-            a.y += push;
-            b.y -= push;
+      for (let pass = 0; pass < 5; pass++) {
+        for (let i = 0; i < placed.length; i++) {
+          const a = placed[i];
+          if (!a.show) continue;
+          for (const b of fixed) {
+            const ox = a.hw + b.hw - Math.abs(a.x - b.x);
+            const oy = a.hh + b.hh - Math.abs(a.y - b.y);
+            if (ox <= 0 || oy <= 0) continue;
+            a.y = clampN(
+              a.y + (a.y <= b.y ? -(oy + 0.5) : oy + 0.5),
+              stageT + a.hh + 2,
+              stageB - a.hh - 2,
+            );
           }
-          a.y = clampN(a.y, stageT + a.hh + 2, stageB - a.hh - 2);
-          b.y = clampN(b.y, stageT + b.hh + 2, stageB - b.hh - 2);
+          for (let j = i + 1; j < placed.length; j++) {
+            const b = placed[j];
+            if (!b.show) continue;
+            const ox = a.hw + b.hw + 8 - Math.abs(a.x - b.x);
+            const oy = a.hh + b.hh + 4 - Math.abs(a.y - b.y);
+            if (ox <= 0 || oy <= 0) continue;
+            const push = oy / 2 + 0.5;
+            if (a.y <= b.y) {
+              a.y -= push;
+              b.y += push;
+            } else {
+              a.y += push;
+              b.y -= push;
+            }
+            a.y = clampN(a.y, stageT + a.hh + 2, stageB - a.hh - 2);
+            b.y = clampN(b.y, stageT + b.hh + 2, stageB - b.hh - 2);
+          }
         }
       }
-    }
-    const hitsFixed = (p: (typeof placed)[number]) =>
-      fixed.some(
-        (b) => p.hw + b.hw - Math.abs(p.x - b.x) > 1 && p.hh + b.hh - Math.abs(p.y - b.y) > 1,
-      );
-    for (const p of placed) {
-      p.show = p.show && !hitsFixed(p);
-      p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      p.l.el.style.opacity = p.show ? '1' : '0';
+      const hitsFixed = (p: (typeof placed)[number]) =>
+        fixed.some(
+          (b) => p.hw + b.hw - Math.abs(p.x - b.x) > 1 && p.hh + b.hh - Math.abs(p.y - b.y) > 1,
+        );
+      for (const p of placed) {
+        p.show = p.show && !hitsFixed(p);
+        p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        p.l.el.style.opacity = p.show ? '1' : '0';
+      }
+    } else {
+      for (const p of placed) {
+        p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        p.l.el.style.opacity = p.show ? '1' : '0';
+      }
     }
 
     // Playhead mark rides the outer revolution ring, or glides to the station
@@ -1619,6 +1567,9 @@ export function createScene(
       };
     },
     time: () => time,
+    setTime: (t: number) => {
+      time = t;
+    },
     setStation: (index: number | null) => {
       pinStation = index;
       // Reflect the choice immediately; the pin itself eases there on the
