@@ -253,7 +253,14 @@ check(
 {
   const vis = s.labels.filter((l) => l.visible);
   const bodyVis = vis.filter((l) => !l.plate);
-  check('all six body labels are shown at home', bodyVis.length === 6, bodyVis.map((l) => l.text).join(', '));
+  const bodyNames = bodyVis.filter((l) => !l.text.match(/^[0-9.]+B$/));
+  const sizeTags = bodyVis.filter((l) => /^[0-9.]+B$/.test(l.text));
+  check('all six body labels are shown at home', bodyNames.length === 6, bodyNames.map((l) => l.text).join(', '));
+  check(
+    'all seven Qwen size tags are shown beside the belt',
+    sizeTags.length === 7 && ['0.5B', '7B', '32B', '72B', '110B', '235B', '397B'].every((t) => sizeTags.some((l) => l.text === t)),
+    sizeTags.map((l) => l.text).join(', '),
+  );
   check('loop plates are present', vis.filter((l) => l.plate).length >= 1, vis.filter((l) => l.plate).map((l) => l.text).join(', '));
   const coll = labelOverlaps(vis);
   check('no two visible labels collide', coll.length === 0, coll.join('; '));

@@ -48,7 +48,7 @@ export const BODIES: Record<BodyId, OrbitBody> = {
   qwen: {
     id: 'qwen',
     label: 'Qwen',
-    blurb: '0.5B, 7B, 32B, 72B. The belt keeps drifting.',
+    blurb: '0.5B, 7B, 32B, 72B, 235B, 397B. The belt keeps drifting.',
     accent: '#b0a2ff',
   },
   asteroid: {
@@ -142,7 +142,7 @@ function breath(t: number): number {
 }
 
 /** Angle travelled along the main cycle at `time` (radians). */
-function cycleAngle(time: number): number {
+export function cycleAngle(time: number): number {
   return (time / ORBIT_PERIOD) * TAU;
 }
 
@@ -167,10 +167,25 @@ export function geminiOuterPosition(time: number): Vec3 {
 }
 
 /** Qwen models sit in a belt arc trailing the DeepSeek orbit. */
+export const QWEN_MODELS = [
+  { size: '0.5B', scale: 3.6 },
+  { size: '7B', scale: 4.4 },
+  { size: '32B', scale: 5.2 },
+  { size: '72B', scale: 6.0 },
+  { size: '110B', scale: 6.8 },
+  { size: '235B', scale: 7.6 },
+  { size: '397B', scale: 8.4 },
+] as const;
+
+export const QWEN_COUNT = QWEN_MODELS.length;
+
+/** Arc offset along the belt (radians) from the anchor at 1.0 rad. */
+const QWEN_ARCS = [0.9, 0.66, 0.42, 0.18, -0.06, -0.3, -0.54];
+
 export function qwenPosition(which: number, time: number): Vec3 {
   const a = 1.0 + cycleAngle(time);
-  const arc = [0.36, 0.22, 0.1, -0.04][which] ?? 0;
-  const r = 35 + which * 2.2;
+  const arc = QWEN_ARCS[which] ?? 0;
+  const r = 38.5 - which * 0.15;
   const phase = a + arc;
   return {
     x: CENTER_X + Math.cos(phase) * r,
@@ -179,9 +194,10 @@ export function qwenPosition(which: number, time: number): Vec3 {
   };
 }
 
+/** Centre of the belt arc: the mean angle of the Qwen models. */
 export function beltPosition(time: number): Vec3 {
-  const a = 1.0 + cycleAngle(time) - 0.18;
-  const r = 37;
+  const a = 1.0 + cycleAngle(time) - 0.02;
+  const r = 37.2;
   return {
     x: CENTER_X + Math.cos(a) * r,
     y: 2.0,

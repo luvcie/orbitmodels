@@ -9,12 +9,15 @@ import {
   CENTER_Z,
   INNER_RADIUS,
   ORBIT_PERIOD,
+  QWEN_COUNT,
+  QWEN_MODELS,
   ORBIT_Z,
   OUTER_RADIUS,
   PHASES,
   ROTATION_RADIUS,
   beltPosition,
   cameraPose,
+  cycleAngle,
   claudePosition,
   geminiOuterPosition,
   gptPosition,
@@ -243,6 +246,8 @@ export interface SceneHandle {
   /** Active station and pin target; null lets both follow the scene clock. */
   setStation(index: number | null): void;
   debugStage(): StageDebug;
+  /** Live screen rect of each Qwen model tag, for the verification suite. */
+  qwenTagRects(): Array<{ label: string; left: number; top: number; right: number; bottom: number; visible: boolean }>;
 }
 
 export interface CaptionDebug {
@@ -517,13 +522,15 @@ export function createScene(
   // the outer ring are gone on purpose.
   {
     const laneVerts: number[] = [];
-    const dashes = 72;
+    const dashes = 180;
     for (let i = 0; i < dashes; i++) {
       const a0 = (i / dashes) * Math.PI * 2;
       const a1 = a0 + ((Math.PI * 2) / dashes) * 0.42;
+      // Slightly wider and outward of the belt centre so the longer arc fits.
+      const r = 37.6;
       laneVerts.push(
-        CENTER_X + Math.cos(a0) * 37, 1.7, CENTER_Z + Math.sin(a0) * 37 * ORBIT_Z,
-        CENTER_X + Math.cos(a1) * 37, 1.7, CENTER_Z + Math.sin(a1) * 37 * ORBIT_Z,
+        CENTER_X + Math.cos(a0) * r, 1.7, CENTER_Z + Math.sin(a0) * r * ORBIT_Z,
+        CENTER_X + Math.cos(a1) * r, 1.7, CENTER_Z + Math.sin(a1) * r * ORBIT_Z,
       );
     }
     const laneGeo = new THREE.BufferGeometry();
@@ -672,12 +679,31 @@ export function createScene(
   iconGroup.add(gemini);
 
   const qwenIcons: THREE.Sprite[] = [];
-  const qwenSizes = [4.4, 5.8, 6.8, 7.8];
-  for (let i = 0; i < 4; i++) {
-    const s = spinSprite('qwen', qwenSizes[i]);
+  for (let i = 0; i < QWEN_COUNT; i++) {
+    const s = spinSprite('qwen', QWEN_MODELS[i].scale);
     iconGroup.add(s);
     qwenIcons.push(s);
   }
+
+  // Model sizes written beside each Qwen icon ("0.5B", "7B", ... "397B").
+  // They share the belt's rigid rotation, so they never slide against the
+  // icons or the body labels.
+  const labelLayerEl = document.getElementById('label-layer')!;
+  const qwenTags: Array<{ el: HTMLDivElement; world: () => Vec3; size: number; w: number; h: number }> = [];
+  QWEN_MODELS.forEach((m, mIndex) => {
+    const el = document.createElement('div');
+    el.className = 'label label-size';
+    el.dataset.body = 'qwen';
+    el.innerHTML = `<span class="label-name">${m.size}</span>`;
+    labelLayerEl.appendChild(el);
+    qwenTags.push({
+      el,
+      world: () => qwenPosition(mIndex, time),
+      size: m.scale,
+      w: m.size.length * 7.4 + 6,
+      h: 16,
+    });
+  });
 
   // Grok satellite: an X logo inside a satellite body with solar panels.
   const satellite = new THREE.Group();
@@ -1120,10 +1146,10 @@ export function createScene(
     bodyPositions.set('gpt', gp);
 
     const bp = beltPosition(time);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < QWEN_COUNT; i++) {
       const p = qwenPosition(i, time);
       qwenIcons[i].position.set(p.x, p.y + 0.4, p.z);
-      if (i === 1) bodyPositions.set('qwen', p);
+      if (i === 3) bodyPositions.set('qwen', p);
     }
     bodyPositions.set('asteroid', bp);
     const asteroidLabel = labels.find((l) => l.id === 'asteroid');
@@ -1134,10 +1160,19 @@ export function createScene(
     for (let i = 0; i < beltCount; i++) {
       const d = beltData[i];
       const a = d.u + beltPhase * d.speed;
-      const rx = Math.cos(a) * d.rad;
-      const rz = Math.sin(a) * d.rad * 0.55 + d.v;
       const ry = Math.sin(a * 2 + d.phase) * 1.4 + d.v * 0.25;
-      dummy.position.set(bp.x + rx, bp.y + ry, bp.z + rz);
+      // Spread the rock field along the whole belt arc instead of a tight clump:
+      // a long thin stream along the tangent at the belt anchor.
+      const ta = 1.0 + cycleAngle(time) - 0.02;
+      const tx = -Math.sin(ta);
+      const tz = Math.cos(ta) * ORBIT_Z;
+      const along = ((d.u % 1) - 0.5) * 1.25 + d.v * 0.05;
+      const across = (((d.u * 7) % 1) - 0.5) * 5.0 + d.v * 0.3;
+      dummy.position.set(
+        bp.x + tx * along + Math.cos(ta) * across,
+        bp.y + ry,
+        bp.z + tz * along + Math.sin(ta) * across * ORBIT_Z,
+      );
       dummy.rotation.set(time * 0.25 * d.tx, time * 0.3 * d.ty, time * 0.2 * d.tz);
       dummy.scale.setScalar(d.size * (0.8 + 0.2 * Math.sin(time * 0.8 + d.phase)));
       dummy.updateMatrix();
@@ -1179,6 +1214,208 @@ export function createScene(
     const stageB = stage.y + stage.halfH;
 
     measureCaptions();
+
+    // Model-size tags beside the Qwen belt icons. Each tag sits on the
+    // outer side of the arc, just past its icon, so the row follows the
+    // belt like the labels in the source diagram.
+    const qwenFoot: Array<{ x: number; y: number; r: number }> = [];
+    const tagPlaced: Array<{ el: HTMLDivElement; x: number; y: number; show: boolean }> = [];
+    const tagInfo = qwenTags.map((t) => {
+      const p = t.world();
+      if (!narrow) {
+        // World offset along the orbit normal at this model's angle.
+        const ang = Math.atan2(p.z - CENTER_Z, p.x - CENTER_X);
+        const off = t.size * 0.5 + 4.2;
+        const wx = CENTER_X + Math.cos(ang) * Math.hypot(p.x - CENTER_X, (p.z - CENTER_Z) / ORBIT_Z);
+        const wz = CENTER_Z + Math.sin(ang) * Math.hypot(p.x - CENTER_X, (p.z - CENTER_Z) / ORBIT_Z) * ORBIT_Z;
+        tmpV.set(wx + Math.cos(ang) * off, p.y + 0.6, wz + Math.sin(ang) * off * ORBIT_Z).project(camera);
+      } else {
+        tmpV.set(p.x, p.y, p.z).project(camera);
+      }
+      const px = (tmpV.x * 0.5 + 0.5) * width;
+      const py = (-tmpV.y * 0.5 + 0.5) * height;
+      const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
+      const iconR = clampN((iconK(t.size) / Math.max(1, dCam)) * 0.92, 4, 80);
+      const ndcZ = tmpV.z;
+      return { px, py, iconR, ndcZ, show: ndcZ < 1 && ndcZ > -1 && px > -30 && px < width + 30 && py > -30 && py < height + 30 };
+    });
+    tagInfo.forEach((info) => {
+      qwenFoot.push({ x: info.px, y: info.py, r: info.iconR });
+    });
+    if (!narrow) {
+      // Desktop: each label sits on the outer side of the belt, just past
+      // its icon. Fan them out along the arc tangent (direction from the
+      // belt centre) and ease any pair that still touches apart. Both use
+      // only the current frame, so the labels never jump when the orbit
+      // nears an edge.
+      const placedTags: Array<{ el: HTMLDivElement; x: number; y: number; show: boolean }> = [];
+      const scratch: Array<{ i: number; x: number; y: number; hw: number; hh: number }> = [];
+      const tangent = (i: number) => {
+        const info = tagInfo[i];
+        let dx = info.px - cX;
+        let dy = info.py - cY;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+        let tx = -dy;
+        let ty = dx;
+        if (tx < 0) {
+          tx = -tx;
+          ty = -ty;
+        }
+        return { dx, dy, tx, ty };
+      };
+      tagInfo.forEach((info, i) => {
+        const t = qwenTags[i];
+        const { tx, ty } = tangent(i);
+        const hw = t.w / 2;
+        const hh = 8;
+        let x = clampN(info.px, stageL + hw + 2, stageR - hw - 2);
+        let y = clampN(info.py, stageT + hh + 2, stageB - hh - 2);
+        // First pass: keep clear of the other icons around the belt.
+        for (let iter = 0; iter < 3; iter++) {
+          let moved = false;
+          qwenFoot.forEach((q, j) => {
+            if (j === i) return;
+            const ox = hw + q.r + 4 - Math.abs(x - q.x);
+            const oy = hh + q.r + 4 - Math.abs(y - q.y);
+            if (ox > 0 && oy > 0) {
+              const push = Math.min(ox, oy) + 0.6;
+              x += tx * push * (tx >= 0 ? 1 : 1) * 0.8;
+              y += ty * push * 0.8;
+              moved = true;
+            }
+          });
+          x = clampN(x, stageL + hw + 2, stageR - hw - 2);
+          y = clampN(y, stageT + hh + 2, stageB - hh - 2);
+          if (!moved) break;
+        }
+        scratch.push({ i, x, y, hw, hh });
+      });
+      for (let iter = 0; iter < 14; iter++) {
+        for (let a = 0; a < scratch.length; a++) {
+          for (let b = a + 1; b < scratch.length; b++) {
+            const A = scratch[a];
+            const B = scratch[b];
+            const ox = A.hw + B.hw + 5 - Math.abs(A.x - B.x);
+            const oy = A.hh + B.hh + 3 - Math.abs(A.y - B.y);
+            if (ox <= 0 || oy <= 0) continue;
+            const ta = tangent(A.i);
+            const tb = tangent(B.i);
+            const push = Math.min(ox, oy) / 2 + 0.5;
+            // Push each away along its own arc tangent, away from the other.
+            const dirA = (A.x - B.x) * ta.tx + (A.y - B.y) * ta.ty >= 0 ? 1 : -1;
+            const dirB = (B.x - A.x) * tb.tx + (B.y - A.y) * tb.ty >= 0 ? 1 : -1;
+            A.x += ta.tx * push * dirA;
+            A.y += ta.ty * push * dirA;
+            B.x += tb.tx * push * dirB;
+            B.y += tb.ty * push * dirB;
+            // If the tangents are too parallel to separate them, step apart
+            // on the vertical axis instead.
+            if (iter > 5) {
+              const stillX = A.hw + B.hw + 5 - Math.abs(A.x - B.x);
+              const stillY = A.hh + B.hh + 3 - Math.abs(A.y - B.y);
+              if (stillX > 0 && stillY > 0) {
+                const dy = (stillY / 2 + 0.4) * (A.y <= B.y ? -1 : 1);
+                A.y += dy;
+                B.y -= dy;
+              }
+            }
+          }
+          for (const A of scratch) {
+            A.x = clampN(A.x, stageL + A.hw + 2, stageR - A.hw - 2);
+            A.y = clampN(A.y, stageT + A.hh + 2, stageB - A.hh - 2);
+          }
+        }
+      }
+      for (const A of scratch) {
+        const info = tagInfo[A.i];
+        placedTags.push({ el: qwenTags[A.i].el, x: A.x, y: A.y, show: info.show });
+      }
+      tagPlaced.push(...placedTags);
+    } else {
+      tagInfo.forEach((info, i) => {
+        const t = qwenTags[i];
+        let dx = info.px - cX;
+        let dy = info.py - cY;
+        const len = Math.hypot(dx, dy);
+        if (len < 2) {
+          dx = 0;
+          dy = -1;
+        } else {
+          dx /= len;
+          dy /= len;
+        }
+        const off = info.iconR + 11;
+        const tx = clampN(info.px + dx * off, stageL + t.w / 2 + 2, stageR - t.w / 2 - 2);
+        const ty = clampN(info.py + dy * off, stageT + 8 + 2, stageB - 8 - 2);
+        tagPlaced.push({ el: t.el, x: tx, y: ty, show: info.show });
+      });
+    }
+
+    // Body names. Desktop: fixed offsets from each body so nothing jumps:
+    // tangential beside the icon (opposite the caption for GPT/Claude), or
+    // radially outward for the Qwen belt. Narrow: radial with collision nudge.
+    const gap = narrow ? 9 : 18;
+    const placed: Array<{
+      l: LabelEntry;
+      x: number;
+      y: number;
+      hw: number;
+      hh: number;
+      show: boolean;
+    }> = [];
+    for (const l of labels) {
+      const sp = l.sprite;
+      const p = sp ? sp.position : l.world();
+      tmpV.set(p.x, p.y, p.z).project(camera);
+      const ndcZ = tmpV.z;
+      const rawX = (tmpV.x * 0.5 + 0.5) * width;
+      const rawY = (-tmpV.y * 0.5 + 0.5) * height;
+      const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
+      const sizeW =
+        l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
+      const iconR = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
+      let dx = rawX - cX;
+      let dy = rawY - cY;
+      const len = Math.hypot(dx, dy);
+      if (len < 2) {
+        dx = 0;
+        dy = -1;
+      } else {
+        dx /= len;
+        dy /= len;
+      }
+      const hw = Math.min(l.width || 80, 200) * 0.5;
+      const hh = 9;
+      let ux = dx;
+      let uy = dy;
+      if (!narrow) {
+        if (l.id === 'asteroid') {
+          // Belt name sits on the inner side of the arc so the size tags
+          // keep the outer side to themselves.
+          ux = -dx;
+          uy = -dy;
+        } else if (l.id === 'gemini') {
+          // Gemini's name sits on the side away from the GPT caption.
+          ux = dy;
+          uy = -dx;
+        } else {
+          ux = -dy;
+          uy = dx;
+        }
+      }
+      const support = hw * Math.abs(ux) + hh * Math.abs(uy);
+      const reach = iconR + gap + support + (l.id === 'asteroid' ? 16 : 0);
+      const lx = clampN(rawX + ux * reach, stageL + hw + 2, stageR - hw - 2);
+      const ly = clampN(rawY + uy * reach, stageT + hh + 2, stageB - hh - 2);
+      const onScreen =
+        ndcZ < 1 && ndcZ > -1 && rawX > 0 && rawX < width && rawY > 0 && rawY < height;
+      const hidden =
+        !onScreen || Math.hypot(lx - cX, ly - cY) < Math.max(30, iconR + 12);
+      placed.push({ l, x: lx, y: ly, hw, hh, show: !hidden });
+    }
+
     // Station captions (desktop): all eight are on screen at once, each one
     // attached to the body its station talks about and orbiting with it.
     // Captions for the same body fan out around it, then every box is pushed
@@ -1203,7 +1440,7 @@ export function createScene(
         const sizeW =
           l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
         const r = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
-        bodyObs.push({ id: l.id, x: bx, y: by, r: l.id === 'asteroid' ? Math.max(r, 58) : r });
+        bodyObs.push({ id: l.id, x: bx, y: by, r: l.id === 'asteroid' ? Math.max(r, 46) : r });
       }
       const groups = new Map<BodyId, number[]>();
       captions.forEach((c) => {
@@ -1234,8 +1471,64 @@ export function createScene(
           const uy = dy;
           const support = (c.w / 2) * Math.abs(ux) + (c.h / 2) * Math.abs(uy);
           const off = own.r + 12 + support;
-          const left = clampN(own.x + ux * off - c.w / 2, 8, Math.max(8, width - c.w - 8));
-          const top = clampN(own.y + uy * off - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+          let left = clampN(own.x + ux * off - c.w / 2, 8, Math.max(8, width - c.w - 8));
+          let top = clampN(own.y + uy * off - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+          // A planet that passes near the long Qwen belt can have its caption
+          // pushed over a belt icon or a size tag. Slide it around its own
+          // planet along a few fallback directions until it is clear.
+          const hitsBelt = (l: number, t: number) => {
+            const bx = l + c.w / 2;
+            const by = t + c.h / 2;
+            const pad = 6;
+            for (const q of qwenFoot) {
+              if (Math.abs(bx - q.x) < c.w / 2 + q.r + pad && Math.abs(by - q.y) < c.h / 2 + q.r + pad)
+                return true;
+            }
+            for (const q of tagPlaced) {
+              const tw = q.el.offsetWidth / 2;
+              const th = q.el.offsetHeight / 2;
+              if (Math.abs(bx - q.x) < c.w / 2 + tw + pad && Math.abs(by - q.y) < c.h / 2 + th + pad)
+                return true;
+            }
+            return false;
+          };
+          if (hitsBelt(left, top)) {
+            const base = Math.atan2(uy, ux);
+            const dirs = [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.3, -2.3];
+            for (const d of dirs) {
+              const a = base + d;
+              const sx = Math.cos(a);
+              const sy = Math.sin(a);
+              const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
+              const o2 = own.r + 12 + sup;
+              const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
+              const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+              if (!hitsBelt(nl, nt)) {
+                left = nl;
+                top = nt;
+                break;
+              }
+            }
+          }
+          if (bodyId === 'asteroid' && hitsBelt(left, top)) {
+            // The belt name has no room to slide around; tuck it inward to
+            // the clean side of the arc if a size tag drifts into it.
+            const base = Math.atan2(uy, ux);
+            for (const d of [0.5, -0.5, 1, -1, 1.5, -1.5, 2.1, -2.1, Math.PI]) {
+              const a = base + d;
+              const sx = Math.cos(a);
+              const sy = Math.sin(a);
+              const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
+              const o2 = own.r + 12 + sup;
+              const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
+              const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
+              if (!hitsBelt(nl, nt)) {
+                left = nl;
+                top = nt;
+                break;
+              }
+            }
+          }
           capPos.set(c.i, { left, top });
         } else {
           // Shared bodies (Gemini x4, DeepSeek x2) get a tidy grid placed
@@ -1280,66 +1573,6 @@ export function createScene(
       }
     }
 
-    // Body names. Desktop: fixed offsets from each body so nothing jumps:
-    // tangential beside the icon (opposite the caption for GPT/Claude), or
-    // radially outward for the Qwen belt. Narrow: radial with collision nudge.
-    const gap = narrow ? 9 : 18;
-    const placed: Array<{
-      l: LabelEntry;
-      x: number;
-      y: number;
-      hw: number;
-      hh: number;
-      show: boolean;
-    }> = [];
-    for (const l of labels) {
-      const sp = l.sprite;
-      const p = sp ? sp.position : l.world();
-      tmpV.set(p.x, p.y, p.z).project(camera);
-      const ndcZ = tmpV.z;
-      const rawX = (tmpV.x * 0.5 + 0.5) * width;
-      const rawY = (-tmpV.y * 0.5 + 0.5) * height;
-      const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
-      const sizeW =
-        l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
-      const iconR = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
-      let dx = rawX - cX;
-      let dy = rawY - cY;
-      const len = Math.hypot(dx, dy);
-      if (len < 2) {
-        dx = 0;
-        dy = -1;
-      } else {
-        dx /= len;
-        dy /= len;
-      }
-      const hw = Math.min(l.width || 80, 200) * 0.5;
-      const hh = 9;
-      let ux = dx;
-      let uy = dy;
-      if (!narrow) {
-        if (l.id === 'asteroid') {
-          ux = dx;
-          uy = dy;
-        } else if (l.id === 'gemini') {
-          // Gemini's name sits on the side away from the GPT caption.
-          ux = dy;
-          uy = -dx;
-        } else {
-          ux = -dy;
-          uy = dx;
-        }
-      }
-      const support = hw * Math.abs(ux) + hh * Math.abs(uy);
-      const reach = iconR + gap + support + (l.id === 'asteroid' ? 14 : 0);
-      const lx = clampN(rawX + ux * reach, stageL + hw + 2, stageR - hw - 2);
-      const ly = clampN(rawY + uy * reach, stageT + hh + 2, stageB - hh - 2);
-      const onScreen =
-        ndcZ < 1 && ndcZ > -1 && rawX > 0 && rawX < width && rawY > 0 && rawY < height;
-      const hidden =
-        !onScreen || Math.hypot(lx - cX, ly - cY) < Math.max(30, iconR + 12);
-      placed.push({ l, x: lx, y: ly, hw, hh, show: !hidden });
-    }
     if (narrow) {
       const fixed: Array<{ x: number; y: number; hw: number; hh: number }> = [];
       if (captionBand.visible) {
@@ -1392,11 +1625,29 @@ export function createScene(
         p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         p.l.el.style.opacity = p.show ? '1' : '0';
       }
+      // Keep the belt tags out of the way of the stacked labels on narrow screens.
+      for (const t of tagPlaced) {
+        const tw = t.el.offsetWidth / 2;
+        const th = t.el.offsetHeight / 2;
+        for (const p of placed) {
+          if (!p.show) continue;
+          const ox = tw + p.hw + 5 - Math.abs(t.x - p.x);
+          const oy = th + p.hh + 4 - Math.abs(t.y - p.y);
+          if (ox > 0 && oy > 0) {
+            t.y += t.y <= p.y ? -(oy + 0.5) : oy + 0.5;
+          }
+        }
+        t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
+      }
     } else {
       for (const p of placed) {
         p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         p.l.el.style.opacity = p.show ? '1' : '0';
       }
+    }
+    for (const t of tagPlaced) {
+      t.el.style.transform = `translate3d(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      t.el.style.opacity = t.show ? '1' : '0';
     }
 
     // Playhead mark rides the outer revolution ring, or glides to the station
@@ -1576,6 +1827,18 @@ export function createScene(
       // following frames.
       applyCaption(index ?? phaseIndex(time));
     },
+    qwenTagRects: () =>
+      qwenTags.map((t) => {
+        const b = t.el.getBoundingClientRect();
+        return {
+          label: t.el.textContent?.trim() ?? '',
+          left: b.left,
+          top: b.top,
+          right: b.right,
+          bottom: b.bottom,
+          visible: getComputedStyle(t.el).display !== 'none' && parseFloat(t.el.style.opacity || '1') > 0.5,
+        };
+      }),
     debugStage: () => {
       const box = (el: Element) => {
         const b = el.getBoundingClientRect();
