@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#06080f" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>ORBITMODELS: the AI model observatory</title>
+    <meta
+      name="description"
+      content="An interactive, slowly orbiting map of the AI model race. DeepSeek, Gemini, Claude, GPT, Qwen and the Grok satellite, all in one orbit."
+    />
+  </head>
+  <body>
+    <main id="app" class="app">
+      <canvas id="scene" aria-label="Animated top-down map of AI models orbiting in space. Drag to orbit the camera, right-drag to pan, scroll to zoom, double-click to reset."></canvas>
+      <div class="vignette" aria-hidden="true"></div>
+      <div id="label-layer" aria-hidden="true"></div>
+
+      <header class="masthead">
+        <div class="wordmark" aria-label="Orbitmodels">
+          <span class="wordmark-mark" aria-hidden="true"></span>
+          <span class="wordmark-text">ORBITMODELS</span>
+        </div>
+        <div class="controls" role="group" aria-label="Playback">
+          <button id="pause-toggle" class="switch" type="button" aria-pressed="false">
+            <span class="switch-glyph pause-glyph" aria-hidden="true"><i></i><i></i></span>
+            <span>Pause</span>
+          </button>
+          <button id="sound-toggle" class="switch" type="button" aria-pressed="true">
+            <span class="switch-glyph eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span>Sound</span>
+          </button>
+        </div>
+      </header>
+
+      <nav id="phase-rail" class="phase-rail" aria-label="Stations on the revolution"></nav>
+
+      <div id="pin" class="pin" aria-hidden="true"></div>
+
+      <div id="tip" class="tip" role="status" aria-live="polite"></div>
+
+      <footer class="footnote">
+        <span>Drag to orbit</span>
+        <span>Right-drag to pan</span>
+        <span>Scroll to zoom</span>
+        <span>Double-click resets</span>
+        <span class="footnote-meta">8 stations · one turn per 64 s</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
