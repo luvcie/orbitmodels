@@ -179,29 +179,15 @@ function makeBrandTexture(
     grad.addColorStop(1, '#6852e8');
     drawSimpleIcon('qwen', grad, 0.66);
   } else if (kind === 'grok') {
-    // Authentic Grok black-hole slashed-circle emblem (matches the meme's satellite emblem).
-    ctx.save();
-    ctx.translate(half, half);
-    // Dark chassis backing
+    // Official xAI Grok black-hole singularity emblem on the dark satellite chassis.
     ctx.beginPath();
-    ctx.arc(0, 0, size * 0.36, 0, TAU);
-    ctx.fillStyle = '#0c101b';
+    ctx.roundRect(size * 0.14, size * 0.14, size * 0.72, size * 0.72, size * 0.16);
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.9)';
     ctx.fill();
-    // Glowing outer ring
-    ctx.beginPath();
-    ctx.arc(0, 0, size * 0.25, 0, TAU);
-    ctx.lineWidth = size * 0.068;
-    ctx.strokeStyle = '#f2f4fa';
+    ctx.lineWidth = size * 0.016;
+    ctx.strokeStyle = 'rgba(215, 226, 248, 0.34)';
     ctx.stroke();
-    // Signature diagonal black-hole slash cutting cleanly across the ring
-    ctx.beginPath();
-    ctx.moveTo(-size * 0.27, size * 0.27);
-    ctx.lineTo(size * 0.29, -size * 0.29);
-    ctx.lineWidth = size * 0.068;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#f2f4fa';
-    ctx.stroke();
-    ctx.restore();
+    drawSimpleIcon('grok', '#f5f6fa', 0.6);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -911,7 +897,7 @@ export function createScene(
         depthTest: false,
       }),
     );
-    grokSprite.scale.setScalar(8.4);
+    grokSprite.scale.setScalar(9.6);
     grokSprite.position.set(0, 0.3, 0);
     grokSprite.renderOrder = 7;
     satellite.add(grokSprite);
