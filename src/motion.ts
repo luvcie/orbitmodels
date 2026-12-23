@@ -28,7 +28,7 @@ export function createMotionState(): MotionState {
     matchMedia('(prefers-reduced-motion: reduce)').matches;
   return {
     yaw: 0,
-    elevation: 1.115,
+    elevation: 1.22,
     depth: 0,
     panX: 0,
     panY: 0,

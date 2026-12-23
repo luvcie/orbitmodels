@@ -1,142 +1,75 @@
-// Three.js scene: a deep-space observatory with a slow orbital model diagram.
+// Three.js scene: faithful 3D cosmic visualization of the AI model orbit map.
+// Features three independent Keplerian orbits (inner Rotation, middle Revolution,
+// outer eccentric DeepSeek comet), the Grok Observation Satellite, and the
+// flowing Qwen Asteroid Belt (0.5B -> 397B), with GPU-composited 3D-anchored labels.
 import * as THREE from 'three';
 import icons from './generated/icons.json';
 import type { MotionState } from './motion';
 import {
-  BODIES,
   CAMERA_FOV,
-  CENTER_X,
-  CENTER_Z,
-  INNER_RADIUS,
-  ORBIT_PERIOD,
+  DEEPSEEK_CX,
+  DEEPSEEK_CZ,
+  DEEPSEEK_PERIOD,
+  HUB_X,
+  HUB_Z,
   QWEN_COUNT,
   QWEN_MODELS,
-  ORBIT_Z,
-  OUTER_RADIUS,
-  PHASES,
-  ROTATION_RADIUS,
-  ZOOM_BASE,
+  REVOLUTION_RADIUS,
+  STATIONS,
+  YOU_ARE_HERE_POS,
+  beltCurvePoint,
+  beltMidPosition,
   beltPosition,
   cameraPose,
-  cycleAngle,
+  claudeAngle,
   claudePosition,
+  deepseekAngle,
+  deepseekPoint,
+  geminiAngle,
+  geminiLuminance,
   geminiOuterPosition,
+  gptAngle,
   gptPosition,
   outerPosition,
   phaseIndex,
   qwenPosition,
+  revolutionPoint,
+  rotationPoint,
   satellitePosition,
-  wrap01,
+  stationProximity,
   type BodyId,
   type Vec3,
 } from './orbitSystem';
 
 type IconKey = keyof typeof icons;
-
-/** World-space diameters of the picking targets, matching LABEL_DEFS sizes. */
-const BODY_SIZES: Record<BodyId, number> = {
-  deepseek: 9.2,
-  gemini: 9.6,
-  claude: 8.2,
-  gpt: 6.8,
-  qwen: 5.8,
-  asteroid: 4.4,
-  satellite: 8.4,
-};
-
+const TAU = Math.PI * 2;
 const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-interface LabelEntry {
-  id: BodyId;
-  el: HTMLDivElement;
-  world: () => Vec3;
-  offsetX: number;
-  offsetY: number;
-  sprite?: THREE.Object3D;
-  size: number;
-  width: number;
-}
-
-interface OrbitRing {
-  radius: number;
-  zScale: number;
-  y: number;
-  phase: number;
-  pulse: THREE.Mesh;
-  index: number;
-}
-
-/** The body each station talks about, so its caption can sit beside it. */
-const PHASE_BODY: BodyId[] = [
-  'gpt',
-  'gemini',
-  'gemini',
-  'gemini',
-  'claude',
-  'gemini',
-  'deepseek',
-  'deepseek',
-];
-
-const LABEL_DEFS: Array<{
-  id: BodyId;
-  offsetX: number;
-  offsetY: number;
-  caption: string;
-  size: number;
-}> = [
-  { id: 'deepseek', offsetX: 0, offsetY: 0, caption: 'DeepSeek', size: 9.2 },
-  { id: 'gemini', offsetX: 0, offsetY: 0, caption: 'Gemini', size: 8.4 },
-  { id: 'claude', offsetX: 0, offsetY: 0, caption: 'Claude', size: 8.2 },
-  { id: 'gpt', offsetX: 0, offsetY: 0, caption: 'GPT', size: 6.8 },
-  { id: 'satellite', offsetX: 0, offsetY: 0, caption: 'Grok', size: 8.0 },
-  { id: 'asteroid', offsetX: 0, offsetY: 0, caption: 'Qwen Asteroid Belt', size: 4 },
-];
-
-const ICON_COLORS: Record<IconKey, string> = {
-  deepseek: '#86b0ff',
-  claude: '#f09a72',
-  gemini: '#ffcd6e',
-  qwen: '#b0a2ff',
-  x: '#f4f1e8',
-  anthropic: '#e0855f',
-  google: '#8ab4f8',
-  openai: '#f4f1e8',
+const BODY_PICK_RADIUS: Record<BodyId, number> = {
+  deepseek: 12,
+  gemini: 11,
+  claude: 10.5,
+  gpt: 10,
+  qwen: 10,
+  asteroid: 14,
+  satellite: 11,
 };
 
-/** Fill the current 24-unit glyph box with `key`'s mark. */
-function fillGlyph(ctx: CanvasRenderingContext2D, key: IconKey) {
-  ctx.fill(new Path2D(icons[key].path));
-}
+// ---------------------------------------------------------------------------
+// High-DPI procedural textures (crisp logos, glow halos, solar panel grids)
+// ---------------------------------------------------------------------------
 
-/** Renders a simple-icons 24x24 path into a canvas, for use as a sprite. */
-function iconCanvas(key: IconKey, size = 256): HTMLCanvasElement {
+function glowTexture(innerRgba: string, midRgba: string, size = 256): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  const scale = (size * 0.86) / 24;
-  const ox = (size - 24 * scale) / 2;
-  const oy = (size - 24 * scale) / 2;
-  ctx.fillStyle = ICON_COLORS[key] ?? '#e8e4d8';
-  ctx.save();
-  ctx.translate(ox, oy);
-  ctx.scale(scale, scale);
-  fillGlyph(ctx, key);
-  ctx.restore();
-  return c;
-}
-
-function glowTexture(color: string, size = 256): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, color);
-  g.addColorStop(0.22, color.replace('1)', '0.55)'));
-  g.addColorStop(0.5, color.replace('1)', '0.18)'));
-  g.addColorStop(1, color.replace('1)', '0)'));
+  const half = size / 2;
+  const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+  g.addColorStop(0, innerRgba);
+  g.addColorStop(0.26, midRgba);
+  g.addColorStop(0.62, midRgba.replace(/[\d.]+\)$/, '0.08)'));
+  g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -144,112 +77,226 @@ function glowTexture(color: string, size = 256): THREE.CanvasTexture {
   return tex;
 }
 
-/** Builds a 72-frame spinner strip of a 2D icon around its vertical axis. */
-function spinFrames(key: IconKey, frames = 72, size = 192): HTMLCanvasElement[] {
-  const out: HTMLCanvasElement[] = [];
-  const scale = (size * 0.84) / 24;
-  const ox = (size - 24 * scale) / 2;
-  const oy = (size - 24 * scale) / 2;
-  for (let f = 0; f < frames; f++) {
-    const angle = (f / frames) * Math.PI * 2;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d')!;
-    // soft halo, brighter on the face and dim behind
-    const halo = ctx.createRadialGradient(
-      size / 2,
-      size / 2,
-      size * 0.08,
-      size / 2,
-      size / 2,
-      size * 0.5,
-    );
-    const face = 0.5 + 0.5 * Math.cos(angle);
-    halo.addColorStop(0, `rgba(72,128,240,${0.12 + face * 0.2})`);
-    halo.addColorStop(0.6, `rgba(34,72,160,${0.04 + face * 0.09})`);
-    halo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = halo;
+function makeBrandTexture(
+  kind: 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'grok',
+  size = 256,
+  isLandmark = false,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const half = size / 2;
+
+  // Subtle ambient halo baked softly behind the crisp glyph so it pops off deep space.
+  const haloSpec: Record<typeof kind, [string, string]> = {
+    openai: ['rgba(245,241,230,0.26)', 'rgba(210,220,245,0.06)'],
+    claude: ['rgba(232,139,97,0.34)', 'rgba(217,119,87,0.08)'],
+    gemini: ['rgba(155,114,203,0.34)', 'rgba(66,133,244,0.09)'],
+    deepseek: ['rgba(94,160,255,0.36)', 'rgba(60,120,240,0.10)'],
+    qwen: ['rgba(148,132,255,0.32)', 'rgba(105,80,239,0.08)'],
+    grok: ['rgba(235,240,250,0.28)', 'rgba(140,170,220,0.06)'],
+  };
+  const [h0, h1] = haloSpec[kind];
+  const halo = ctx.createRadialGradient(half, half, size * 0.05, half, half, half * 0.96);
+  halo.addColorStop(0, h0);
+  halo.addColorStop(0.55, h1);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(half, half, half * 0.96, 0, TAU);
+  ctx.fill();
+
+  const drawSimpleIcon = (key: IconKey, fill: string | CanvasGradient, pad = 0.66) => {
+    const scale = (size * pad) / 24;
+    const ox = (size - 24 * scale) / 2;
+    const oy = (size - 24 * scale) / 2;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = fill;
+    ctx.fill(new Path2D(icons[key].path));
+    ctx.restore();
+  };
+
+  if (kind === 'openai') {
+    // Crisp luminous dark medallion ring + ivory OpenAI knot (reads vividly on dark space).
+    if (!isLandmark) {
+      ctx.beginPath();
+      ctx.arc(half, half, size * 0.37, 0, TAU);
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.72)';
+      ctx.fill();
+      ctx.lineWidth = size * 0.015;
+      ctx.strokeStyle = 'rgba(245, 241, 230, 0.35)';
+      ctx.stroke();
+    }
+    drawSimpleIcon('openai', '#f5f1e6', isLandmark ? 0.6 : 0.56);
+  } else if (kind === 'claude') {
+    const g = ctx.createRadialGradient(half, half, size * 0.04, half, half, size * 0.38);
+    g.addColorStop(0, '#ffba91');
+    g.addColorStop(0.55, '#e88b61');
+    g.addColorStop(1, '#d16b45');
+    drawSimpleIcon('claude', g, 0.68);
+  } else if (kind === 'gemini') {
+    const R = size * 0.36;
+    const r = size * 0.085;
+    const sx = R * 0.3;
+    const grad = ctx.createLinearGradient(half - R * 0.5, half - R, half + R * 0.5, half + R);
+    grad.addColorStop(0, '#4285f4');
+    grad.addColorStop(0.35, '#8e75e8');
+    grad.addColorStop(0.68, '#de6b78');
+    grad.addColorStop(1, '#f4b440');
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size * 0.48, 0, Math.PI * 2);
+    ctx.moveTo(0, -R);
+    ctx.quadraticCurveTo(sx, -r, R, 0);
+    ctx.quadraticCurveTo(sx, r, 0, R);
+    ctx.quadraticCurveTo(-sx, r, -R, 0);
+    ctx.quadraticCurveTo(-sx, -r, 0, -R);
+    ctx.closePath();
     ctx.fill();
-
-    // back face: dim, mirrored and squashed
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-    ctx.scale(-Math.cos(angle), 1);
-    ctx.translate(-size / 2, -size / 2);
-    ctx.fillStyle = ICON_COLORS[key];
-    ctx.globalAlpha = 0.16 + 0.1 * (1 - Math.abs(Math.cos(angle)));
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    fillGlyph(ctx, key);
+    // Bright white star core
+    const coreG = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 0.42);
+    coreG.addColorStop(0, 'rgba(255,255,255,0.85)');
+    coreG.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = coreG;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.42, 0, TAU);
+    ctx.fill();
     ctx.restore();
-    ctx.restore();
-
-    // front face
+  } else if (kind === 'deepseek') {
+    const grad = ctx.createLinearGradient(half - size * 0.3, half - size * 0.3, half + size * 0.3, half + size * 0.3);
+    grad.addColorStop(0, '#a6ceff');
+    grad.addColorStop(0.45, '#5b96ff');
+    grad.addColorStop(1, '#3d6fe6');
+    drawSimpleIcon('deepseek', grad, 0.7);
+  } else if (kind === 'qwen') {
+    const grad = ctx.createLinearGradient(half - size * 0.3, half - size * 0.3, half + size * 0.3, half + size * 0.3);
+    grad.addColorStop(0, '#c8bcff');
+    grad.addColorStop(0.5, '#8f7aff');
+    grad.addColorStop(1, '#6852e8');
+    drawSimpleIcon('qwen', grad, 0.66);
+  } else if (kind === 'grok') {
+    // Authentic Grok black-hole slashed-circle emblem (matches the meme's satellite emblem).
     ctx.save();
-    ctx.translate(size / 2, size / 2);
-    const faceScale = Math.abs(Math.cos(angle));
-    ctx.scale(faceScale, 1);
-    ctx.translate(-size / 2, -size / 2);
-    ctx.globalAlpha = 0.25 + 0.75 * faceScale;
-    ctx.fillStyle = ICON_COLORS[key];
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    fillGlyph(ctx, key);
+    ctx.translate(half, half);
+    // Dark chassis backing
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.36, 0, TAU);
+    ctx.fillStyle = '#0c101b';
+    ctx.fill();
+    // Glowing outer ring
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.25, 0, TAU);
+    ctx.lineWidth = size * 0.068;
+    ctx.strokeStyle = '#f2f4fa';
+    ctx.stroke();
+    // Signature diagonal black-hole slash cutting cleanly across the ring
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.27, size * 0.27);
+    ctx.lineTo(size * 0.29, -size * 0.29);
+    ctx.lineWidth = size * 0.068;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#f2f4fa';
+    ctx.stroke();
     ctx.restore();
-    ctx.restore();
-    out.push(c);
   }
-  return out;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
-/** Creates a THREE.Sprite whose material animates through the frames. */
-function spinSprite(key: IconKey, size: number, frames = 72): THREE.Sprite {
-  const canvases = spinFrames(key, frames, 192);
-  const textures = canvases.map((cv) => {
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  });
-  const mat = new THREE.SpriteMaterial({
-    map: textures[0],
+function makeSolarPanelTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 256, 128);
+  g.addColorStop(0, '#1e3568');
+  g.addColorStop(0.5, '#2b4f96');
+  g.addColorStop(1, '#182b54');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.strokeStyle = 'rgba(175, 205, 255, 0.42)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= 256; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 128);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 128; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(225, 232, 248, 0.7)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 124);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ---------------------------------------------------------------------------
+// 3D curved tube arc helper (clean anti-aliased orbital tracks + arrows)
+// ---------------------------------------------------------------------------
+
+function addCurvedArc(
+  parent: THREE.Object3D,
+  sample: (a: number) => THREE.Vector3,
+  a0: number,
+  a1: number,
+  tubeRadius: number,
+  color: string,
+  opacity: number,
+  withArrowEnd = true,
+  arrowSize = 1.6,
+): THREE.Mesh {
+  const steps = Math.max(24, Math.ceil(Math.abs(a1 - a0) * 28));
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    pts.push(sample(a0 + (a1 - a0) * t));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const geo = new THREE.TubeGeometry(curve, steps, tubeRadius, 8, false);
+  const mat = new THREE.MeshBasicMaterial({
+    color,
     transparent: true,
+    opacity,
     depthWrite: false,
-    alphaTest: 0.04,
   });
-  const sprite = new THREE.Sprite(mat);
-  sprite.scale.setScalar(size);
-  sprite.userData.frames = textures;
-  sprite.userData.frameIndex = 0;
-  return sprite;
+  const mesh = new THREE.Mesh(geo, mat);
+  parent.add(mesh);
+
+  if (withArrowEnd) {
+    const end = sample(a1);
+    const prev = sample(a1 - 0.04);
+    const dir = new THREE.Vector3().subVectors(end, prev).normalize();
+    const coneGeo = new THREE.ConeGeometry(arrowSize * 0.62, arrowSize * 1.9, 14);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: Math.min(1, opacity + 0.16),
+      depthWrite: false,
+    });
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.copy(end);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    parent.add(cone);
+  }
+  return mesh;
 }
 
-export interface SceneHandle {
-  dispose(): void;
-  /** The body currently under the pointer, if any. */
-  hoveredBody(): BodyId | null;
-  /** Current camera position, for debugging and the Playwright check. */
-  cameraPosition(): Vec3;
-  /** Projected screen position of a body's centre, or null before first frame. */
-  bodyScreenPosition(id: BodyId): { x: number; y: number } | null;
-  /** Projected bounding box of the outer ring (plus icons), for the test suite. */
-  ringBounds(): { left: number; right: number; top: number; bottom: number } | null;
-  /** Projects a world point to viewport pixels (null when behind the camera). */
-  projectPoint(x: number, y: number, z: number): { x: number; y: number } | null;
-  /** Simulation clock in seconds (stops with Pause, slows under reduced motion). */
-  time(): number;
-  /** Jump the orbit clock to a time, used by the verification sweep. */
-  setTime(time: number): void;
-  /** Active station and pin target; null lets both follow the scene clock. */
-  setStation(index: number | null): void;
-  debugStage(): StageDebug;
-  /** Live screen rect of each Qwen model tag, for the verification suite. */
-  qwenTagRects(): Array<{ label: string; left: number; top: number; right: number; bottom: number; visible: boolean }>;
-}
+// ---------------------------------------------------------------------------
+// Public handle & debug interfaces
+// ---------------------------------------------------------------------------
 
 export interface CaptionDebug {
   index: number;
@@ -272,6 +319,31 @@ export interface StageDebug {
   activeCaption: { left: number; top: number; right: number; bottom: number } | null;
 }
 
+export interface SceneHandle {
+  dispose(): void;
+  hoveredBody(): BodyId | null;
+  cameraPosition(): Vec3;
+  bodyScreenPosition(id: BodyId): { x: number; y: number } | null;
+  ringBounds(): { left: number; right: number; top: number; bottom: number } | null;
+  projectPoint(x: number, y: number, z: number): { x: number; y: number } | null;
+  time(): number;
+  setTime(time: number): void;
+  setStation(index: number | null): void;
+  debugStage(): StageDebug;
+  qwenTagRects(): Array<{
+    label: string;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    visible: boolean;
+  }>;
+}
+
+// ---------------------------------------------------------------------------
+// Scene Builder
+// ---------------------------------------------------------------------------
+
 export function createScene(
   canvas: HTMLCanvasElement,
   motion: MotionState,
@@ -290,618 +362,832 @@ export function createScene(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#05070d');
-  scene.fog = new THREE.FogExp2('#05070d', 0.002);
+  scene.background = new THREE.Color('#040710');
+  scene.fog = new THREE.FogExp2('#040710', 0.0012);
 
-  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.5, 2600);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 1, 3200);
 
-  // ---------------------------------------------------------------- lights
-  scene.add(new THREE.HemisphereLight('#a9c0ff', '#0a0d18', 0.75));
-  const key = new THREE.DirectionalLight('#dfe8ff', 1.5);
-  key.position.set(-30, 60, 40);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight('#ffb46b', 0.5);
-  rim.position.set(50, 10, -60);
-  scene.add(rim);
+  // ---- Lighting
+  scene.add(new THREE.HemisphereLight('#a8c4ff', '#0b1020', 0.9));
+  const keyLight = new THREE.DirectionalLight('#e6efff', 1.65);
+  keyLight.position.set(-40, 120, 60);
+  scene.add(keyLight);
+  const rimLight = new THREE.DirectionalLight('#f4b468', 0.55);
+  rimLight.position.set(110, 28, -90);
+  scene.add(rimLight);
 
-  // ---------------------------------------------------------------- starfield
-  function buildStars(
-    count: number,
-    radius: number,
-    size: number,
-    opacity: number,
-    seed: number,
-  ): THREE.Points {
+  // ---- Deep-space abyssal sky dome (subtle cold indigo dust + faint amber warmth)
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec3 vDir;
+      float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float noise(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i), b = hash(i + vec3(1,0,0)), c = hash(i + vec3(0,1,0)), d = hash(i + vec3(1,1,0));
+        float e = hash(i + vec3(0,0,1)), g = hash(i + vec3(1,0,1)), h = hash(i + vec3(0,1,1)), k = hash(i + vec3(1,1,1));
+        return mix(mix(mix(a,b,f.x), mix(c,d,f.x), f.y), mix(mix(e,g,f.x), mix(h,k,f.x), f.y), f.z);
+      }
+      float fbm(vec3 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise(p);
+          p *= 2.05;
+          a *= 0.5;
+        }
+        return v;
+      }
+      void main() {
+        vec3 d = normalize(vDir);
+        float band = exp(-pow(d.x * 0.5 + d.z * 0.72 + 0.15, 2.0) * 3.8);
+        float n1 = fbm(d * 2.8 + vec3(0.0, uTime * 0.004, 0.0));
+        float n2 = fbm(d * 5.2 + vec3(3.2, -1.4, 0.8));
+        vec3 base = vec3(0.014, 0.022, 0.044);
+        vec3 abyssBlue = vec3(0.032, 0.072, 0.175) * pow(n1, 2.4) * (0.55 + 0.75 * band);
+        vec3 ember = vec3(0.075, 0.042, 0.020) * pow(n2, 3.6) * 0.45;
+        gl_FragColor = vec4(base + abyssBlue + ember, 1.0);
+      }
+    `,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 18), skyMat);
+  scene.add(skyDome);
+
+  // ---- Per-star twinkling starfield (custom ShaderMaterial for realistic stars)
+  const buildStarLayer = (count: number, minR: number, maxR: number, sizeScale: number, seed0: number) => {
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
-    let s = seed;
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    let s = seed0;
     const rnd = () => {
       s = (s * 1664525 + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    const palette = [
+    const starPalette = [
       new THREE.Color('#ffffff'),
-      new THREE.Color('#cfe0ff'),
-      new THREE.Color('#ffe6c4'),
-      new THREE.Color('#9fb8ff'),
+      new THREE.Color('#d2e4ff'),
+      new THREE.Color('#a4c2ff'),
+      new THREE.Color('#fff0d6'),
+      new THREE.Color('#ffd3a8'),
     ];
     for (let i = 0; i < count; i++) {
-      const theta = rnd() * Math.PI * 2;
+      const theta = rnd() * TAU;
       const phi = Math.acos(2 * rnd() - 1);
-      const r = radius * (0.35 + 0.65 * Math.pow(rnd(), 0.35));
-      pos[i * 3] = CENTER_X + Math.sin(phi) * Math.cos(theta) * r;
-      pos[i * 3 + 1] = Math.cos(phi) * r * 0.9;
-      pos[i * 3 + 2] = CENTER_Z + Math.sin(phi) * Math.sin(theta) * r;
-      const c = palette[Math.floor(rnd() * palette.length)];
-      const bright = 0.55 + rnd() * 0.45;
-      col[i * 3] = c.r * bright;
-      col[i * 3 + 1] = c.g * bright;
-      col[i * 3 + 2] = c.b * bright;
+      const r = minR + (maxR - minR) * Math.pow(rnd(), 0.45);
+      pos[i * 3] = DEEPSEEK_CX + Math.sin(phi) * Math.cos(theta) * r;
+      pos[i * 3 + 1] = Math.cos(phi) * r * 0.75;
+      pos[i * 3 + 2] = DEEPSEEK_CZ + Math.sin(phi) * Math.sin(theta) * r;
+      const c = starPalette[Math.floor(rnd() * starPalette.length)];
+      const lum = 0.45 + Math.pow(rnd(), 1.6) * 0.55;
+      col[i * 3] = c.r * lum;
+      col[i * 3 + 1] = c.g * lum;
+      col[i * 3 + 2] = c.b * lum;
+      sizes[i] = sizeScale * (0.65 + Math.pow(rnd(), 2.2) * 2.1);
+      phases[i] = rnd() * TAU;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uDpr: { value: renderer.getPixelRatio() },
+      },
+      vertexShader: `
+        attribute float aSize;
+        attribute float aPhase;
+        attribute vec3 color;
+        uniform float uTime;
+        uniform float uDpr;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          vColor = color;
+          vTwinkle = 0.72 + 0.28 * sin(uTime * (0.9 + fract(aPhase) * 1.4) + aPhase * 6.2831);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(aSize * uDpr * (360.0 / max(40.0, -mv.z)), 1.2, 11.0);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          float core = exp(-d * d * 26.0);
+          float halo = exp(-d * d * 6.5) * 0.42;
+          float alpha = (core + halo) * vTwinkle;
+          gl_FragColor = vec4(vColor * (1.0 + core * 0.45), alpha);
+        }
+      `,
+    });
+    return { points: new THREE.Points(geo, mat), mat };
+  };
+
+  const starFar = buildStarLayer(1900, 420, 1150, 2.2, 13);
+  const starMid = buildStarLayer(580, 190, 460, 2.9, 47);
+  scene.add(starFar.points, starMid.points);
+
+  // Subtle ambient shooting star streaking occasionally across deep background.
+  const meteorGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(-22, 0, -6),
+  ]);
+  const meteorMat = new THREE.LineBasicMaterial({
+    color: '#c8ddff',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const meteor = new THREE.Line(meteorGeo, meteorMat);
+  scene.add(meteor);
+
+  // ---- Subtle gravitational core behind "Rotation"
+  const coreGroup = new THREE.Group();
+  coreGroup.position.set(HUB_X, 0.2, HUB_Z);
+  scene.add(coreGroup);
+
+  const coreGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture('rgba(248, 198, 128, 0.44)', 'rgba(220, 145, 72, 0.16)', 256),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.36,
+    }),
+  );
+  coreGlow.scale.setScalar(28);
+  coreGroup.add(coreGlow);
+
+  // ---- Orbital rings with faithful meme broken-arc flow & directional arrowheads
+  const tracksGroup = new THREE.Group();
+  scene.add(tracksGroup);
+
+  // 1) Inner Rotation Ring (4 clockwise curved arcs connecting N -> E -> S -> W)
+  const rotSample = (a: number) => {
+    const p = rotationPoint(a, 1.0);
+    return new THREE.Vector3(p.x, p.y, p.z);
+  };
+  const rotArcs: Array<[number, number]> = [
+    [-Math.PI / 2 + 0.34, -0.34],
+    [0.52, Math.PI / 2 - 0.36],
+    [Math.PI / 2 + 0.36, Math.PI - 0.52],
+    [Math.PI + 0.34, Math.PI * 1.5 - 0.34],
+  ];
+  for (const [a0, a1] of rotArcs) {
+    addCurvedArc(tracksGroup, rotSample, a0, a1, 0.26, '#d6cfbe', 0.52, true, 1.35);
+  }
+  // Faint continuous ghost guide circle under the 4 arcs
+  {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 128; i++) pts.push(rotSample((i / 128) * TAU));
+    const guide = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: '#9ca8c4', transparent: true, opacity: 0.14, depthWrite: false }),
+    );
+    tracksGroup.add(guide);
+  }
+
+  // 2) Middle Revolution Ring (4 clockwise curved arcs leaving clean space for text)
+  const revSample = (a: number) => {
+    const p = revolutionPoint(a, 1.0);
+    return new THREE.Vector3(p.x, p.y, p.z);
+  };
+  const revArcs: Array<[number, number]> = [
+    [-Math.PI / 2 + 0.38, -0.26],
+    [0.28, Math.PI / 2 - 0.34],
+    [Math.PI / 2 + 0.34, Math.PI - 0.28],
+    [Math.PI + 0.26, Math.PI * 1.5 - 0.38],
+  ];
+  for (const [a0, a1] of revArcs) {
+    addCurvedArc(tracksGroup, revSample, a0, a1, 0.34, '#b8c8ec', 0.56, true, 1.75);
+  }
+  {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 160; i++) pts.push(revSample((i / 160) * TAU));
+    const guide = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: '#8ba4da', transparent: true, opacity: 0.13, depthWrite: false }),
+    );
+    tracksGroup.add(guide);
+  }
+
+  // 3) Outer Eccentric DeepSeek Comet Orbit (sweeping blue-silver arcs enclosing everything)
+  const dsSample = (a: number) => {
+    const p = deepseekPoint(a, 1.4);
+    return new THREE.Vector3(p.x, p.y, p.z);
+  };
+  const dsArcs: Array<[number, number]> = [
+    [-1.64, -0.22], // top-left -> far-right (above Grok)
+    [0.24, Math.PI / 2 + 0.12], // far-right -> bottom (below Qwen belt)
+    [Math.PI / 2 + 0.18, TAU - 2.38], // bottom -> left -> top-left
+  ];
+  for (const [a0, a1] of dsArcs) {
+    addCurvedArc(tracksGroup, dsSample, a0, a1, 0.44, '#79a6ff', 0.62, true, 2.25);
+  }
+  {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 200; i++) pts.push(dsSample((i / 200) * TAU));
+    const guide = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: '#5f8ff0', transparent: true, opacity: 0.14, depthWrite: false }),
+    );
+    tracksGroup.add(guide);
+  }
+
+  // (Asteroid belt uses 260 rocky asteroids + 240 stardust motes for an organic cosmic stream.)
+
+  // ---- Station landmarks (crisp brand emblems anchored at meme stations)
+  const texCache = {
+    openai: makeBrandTexture('openai', 256, false),
+    openaiMark: makeBrandTexture('openai', 256, true),
+    claude: makeBrandTexture('claude', 256, false),
+    gemini: makeBrandTexture('gemini', 256, false),
+    deepseek: makeBrandTexture('deepseek', 256, false),
+    qwen: makeBrandTexture('qwen', 256, false),
+    grok: makeBrandTexture('grok', 256, false),
+  };
+
+  const landmarkSprites: Array<{ stationIndex: number; sprite: THREE.Sprite; baseScale: number; kind: string }> = [];
+  STATIONS.forEach((st, idx) => {
+    if (!st.landmark) return;
+    const isSoftGhost = st.ring === 'deepseek' || st.ring === 'revolution';
+    const map =
+      st.landmark.icon === 'openai'
+        ? texCache.openaiMark
+        : st.landmark.icon === 'claude'
+          ? texCache.claude
+          : st.landmark.icon === 'gemini'
+            ? texCache.gemini
+            : texCache.deepseek;
+    const mat = new THREE.SpriteMaterial({
+      map,
+      transparent: true,
+      opacity: isSoftGhost ? 0.62 : 0.92,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set(st.landmark.pos.x, st.landmark.pos.y, st.landmark.pos.z);
+    sp.scale.setScalar(st.landmark.scale);
+    sp.renderOrder = 3;
+    scene.add(sp);
+    landmarkSprites.push({ stationIndex: idx, sprite: sp, baseScale: st.landmark.scale, kind: st.landmark.icon });
+  });
+
+  // ---- Live Orbiting Bodies + Luminous Trails
+  function buildTrail(count: number, colorHex: string, size: number, opacity: number) {
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const baseCol = new THREE.Color(colorHex);
+    for (let i = 0; i < count; i++) {
+      const f = Math.pow(1 - i / count, 1.55);
+      col[i * 3] = baseCol.r * f;
+      col[i * 3 + 1] = baseCol.g * f;
+      col[i * 3 + 2] = baseCol.b * f;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const mat = new THREE.PointsMaterial({
       size,
-      map: glowTexture('rgba(255,255,255,1)', 64),
+      map: glowTexture('rgba(255,255,255,1)', 'rgba(210,230,255,0.65)', 64),
       transparent: true,
       opacity,
       depthWrite: false,
       vertexColors: true,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
-      fog: false,
     });
-    return new THREE.Points(geo, mat);
+    const points = new THREE.Points(geo, mat);
+    points.renderOrder = 2;
+    scene.add(points);
+    return { points, pos, geo, count };
   }
 
-  const starFar = buildStars(1700, 760, 1.9, 0.8, 7);
-  const starMid = buildStars(520, 360, 2.6, 0.9, 23);
-  starMid.position.y = 6;
-  scene.add(starFar, starMid);
-
-  // Big deep-space backdrop wash: soft colour clouds behind the field.
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(900, 32, 16),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: { uTime: { value: 0 } },
-      vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `
-        uniform float uTime; varying vec3 vDir;
-        float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7)))*43758.5453); }
-        float noise(vec3 p){
-          vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-          float a=hash(i), b=hash(i+vec3(1,0,0)), c=hash(i+vec3(0,1,0)), d=hash(i+vec3(1,1,0));
-          float e=hash(i+vec3(0,0,1)), g=hash(i+vec3(1,0,1)), h=hash(i+vec3(0,1,1)), k=hash(i+vec3(1,1,1));
-          return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y), mix(mix(e,g,f.x),mix(h,k,f.x),f.y), f.z);
-        }
-        void main(){
-          vec3 d = normalize(vDir);
-          float n = noise(d*2.6 + vec3(0.0, 0.0, uTime*0.01));
-          float n2 = noise(d*5.0 + vec3(4.0, 1.0, 0.0));
-          vec3 base = vec3(0.014, 0.020, 0.040);
-          vec3 blue = vec3(0.045, 0.10, 0.25) * pow(n, 3.0);
-          vec3 warm = vec3(0.10, 0.055, 0.025) * pow(n2, 4.0) * 0.35;
-          vec3 col = base + blue + warm;
-          gl_FragColor = vec4(col, 1.0);
-        }`,
-    }),
+  // DeepSeek live comet (large radiant whale + sweeping multi-stream comet tail!)
+  const dsLive = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texCache.deepseek, transparent: true, depthWrite: false }),
   );
-  scene.add(sky);
+  dsLive.scale.setScalar(15.5);
+  dsLive.renderOrder = 6;
+  scene.add(dsLive);
 
-  // Tiny far "galaxy" clusters that drift slowly to sell depth.
-  const dust = buildStars(260, 190, 1.1, 0.3, 41);
-  (dust.material as THREE.PointsMaterial).fog = false;
-  dust.rotation.x = 0.3;
-  scene.add(dust);
-
-  // ---------------------------------------------------------------- the ROTATION core
-  const coreGroup = new THREE.Group();
-  coreGroup.position.set(CENTER_X, 0.6, CENTER_Z - 1);
-  scene.add(coreGroup);
-
-  const coreGlow = new THREE.Sprite(
+  const dsComa = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: glowTexture('rgba(255,204,140,1)', 512),
+      map: glowTexture('rgba(155, 206, 255, 0.9)', 'rgba(72, 138, 255, 0.35)', 256),
       transparent: true,
       depthWrite: false,
-      depthTest: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.34,
+      opacity: 0.72,
     }),
   );
-  coreGlow.scale.setScalar(13);
-  coreGlow.renderOrder = 1;
-  coreGroup.add(coreGlow);
+  dsComa.scale.setScalar(26);
+  dsComa.renderOrder = 5;
+  scene.add(dsComa);
 
-  const core = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(2.4, 5),
-    new THREE.MeshStandardMaterial({
-      color: '#f2ead8',
-      roughness: 0.32,
-      metalness: 0.5,
-      emissive: '#4a3a22',
-      emissiveIntensity: 0.6,
-    }),
-  );
-  coreGroup.add(core);
+  const dsTrailMain = buildTrail(90, '#7eb8ff', 4.6, 0.92);
+  const dsTrailDust = buildTrail(80, '#d2e8ff', 2.6, 0.58);
 
-  const coreHalo = new THREE.Mesh(
-    new THREE.TorusGeometry(5.2, 0.055, 8, 110),
-    new THREE.MeshBasicMaterial({ color: '#f4c98a', transparent: true, opacity: 0.5 }),
-  );
-  coreHalo.rotation.x = Math.PI / 2 - 0.03;
-  coreGroup.add(coreHalo);
-
-  const coreHalo2 = new THREE.Mesh(
-    new THREE.TorusGeometry(8.2, 0.03, 8, 128),
-    new THREE.MeshBasicMaterial({ color: '#8fa9ff', transparent: true, opacity: 0.26 }),
-  );
-  coreHalo2.rotation.x = Math.PI / 2 - 0.02;
-  coreGroup.add(coreHalo2);
-
-  // ---------------------------------------------------------------- orbit rings
-  const rings: OrbitRing[] = [];
-  const ringDefs = [
-    { radius: OUTER_RADIUS, zScale: ORBIT_Z, y: 2.2, phase: -Math.PI / 2, opacity: 0.62, tint: '#86a6ff' },
-    { radius: INNER_RADIUS, zScale: ORBIT_Z, y: 1.0, phase: -Math.PI / 2, opacity: 0.4 },
-    { radius: ROTATION_RADIUS, zScale: ORBIT_Z, y: 2.1, phase: -Math.PI / 2, opacity: 0.36 },
+  // Three iconic curved plasma speed streaks trailing behind the DeepSeek whale comet!
+  const dsStreakSpecs = [
+    { offset: 0, color: '#9cc8ff', opacity: 0.82 },
+    { offset: 2.3, color: '#68a2ff', opacity: 0.55 },
+    { offset: -2.3, color: '#68a2ff', opacity: 0.55 },
   ];
-
-  ringDefs.forEach((d, index) => {
-    const pts: THREE.Vector3[] = [];
-    const segments = 180;
-    for (let i = 0; i <= segments; i++) {
-      const a = d.phase + (i / segments) * Math.PI * 2;
-      pts.push(new THREE.Vector3(Math.cos(a) * d.radius, 0, Math.sin(a) * d.radius * d.zScale));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({
-      color: d.tint ?? '#9fb2d6',
-      transparent: true,
-      opacity: d.opacity,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const line = new THREE.Line(geo, mat);
-    const group = new THREE.Group();
-    group.position.set(CENTER_X, d.y, CENTER_Z);
-    group.add(line);
-    scene.add(group);
-
-    // a small bright bead that runs around each ring to show direction
-    const pulse = new THREE.Mesh(
-      new THREE.SphereGeometry(index === 0 ? 0.58 : 0.3, 10, 8),
-      new THREE.MeshBasicMaterial({
-        color: index === 0 ? '#ffe2b0' : '#9fb2d6',
+  const dsStreaks = dsStreakSpecs.map((sp) => {
+    const segs = 28;
+    const arr = new Float32Array(segs * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    const line = new THREE.Line(
+      geo,
+      new THREE.LineBasicMaterial({
+        color: sp.color,
         transparent: true,
-        opacity: index === 0 ? 0.85 : 0.28,
+        opacity: sp.opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       }),
     );
-    scene.add(pulse);
-    rings.push({
-      radius: d.radius,
-      zScale: d.zScale,
-      y: d.y,
-      phase: d.phase,
-      pulse,
-      index,
-    });
+    line.renderOrder = 4;
+    scene.add(line);
+    return { geo, arr, segs, offset: sp.offset };
   });
 
-  // Revolution arrowheads: four cones on the outer ring, pointing the way
-  // the field travels (clockwise from the home camera).
-  {
-    const arrowMat = new THREE.MeshBasicMaterial({
-      color: '#86a6ff',
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const arrowGeo = new THREE.ConeGeometry(0.95, 2.7, 14);
-    const up = new THREE.Vector3(0, 1, 0);
-    const tangent = new THREE.Vector3();
-    for (const a of [-Math.PI / 2, 0, Math.PI / 2, Math.PI]) {
-      const cone = new THREE.Mesh(arrowGeo, arrowMat);
-      cone.position.set(
-        CENTER_X + Math.cos(a) * OUTER_RADIUS,
-        2.5,
-        CENTER_Z + Math.sin(a) * OUTER_RADIUS * ORBIT_Z,
-      );
-      tangent.set(-Math.sin(a), 0, Math.cos(a) * ORBIT_Z).normalize();
-      cone.quaternion.setFromUnitVectors(up, tangent);
-      scene.add(cone);
-    }
-  }
+  // Gemini live orbiter (radiant 4-color star + golden-indigo stardust ribbon)
+  const gemLive = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texCache.gemini, transparent: true, depthWrite: false }),
+  );
+  gemLive.scale.setScalar(13.8);
+  gemLive.renderOrder = 6;
+  scene.add(gemLive);
 
-  // A dotted lane for the Qwen belt. The old clock-like station ticks around
-  // the outer ring are gone on purpose.
-  {
-    const laneVerts: number[] = [];
-    const dashes = 180;
-    for (let i = 0; i < dashes; i++) {
-      const a0 = (i / dashes) * Math.PI * 2;
-      const a1 = a0 + ((Math.PI * 2) / dashes) * 0.42;
-      // Slightly wider and outward of the belt centre so the longer arc fits.
-      const r = 37.6;
-      laneVerts.push(
-        CENTER_X + Math.cos(a0) * r, 1.7, CENTER_Z + Math.sin(a0) * r * ORBIT_Z,
-        CENTER_X + Math.cos(a1) * r, 1.7, CENTER_Z + Math.sin(a1) * r * ORBIT_Z,
-      );
-    }
-    const laneGeo = new THREE.BufferGeometry();
-    laneGeo.setAttribute('position', new THREE.Float32BufferAttribute(laneVerts, 3));
-    const laneMat = new THREE.LineBasicMaterial({
-      color: '#8ea4d8',
-      transparent: true,
-      opacity: 0.2,
-      depthWrite: false,
-    });
-    scene.add(new THREE.LineSegments(laneGeo, laneMat));
-  }
-
-  // ---------------------------------------------------------------- asteroid belt (Qwen)
-  const beltCount = 110;
-  const beltGeo = new THREE.IcosahedronGeometry(0.55, 1);
-  const beltMat = new THREE.MeshStandardMaterial({
-    color: '#7c7fd6',
-    roughness: 0.9,
-    metalness: 0.12,
-    flatShading: true,
-  });
-  const beltInstanced = new THREE.InstancedMesh(beltGeo, beltMat, beltCount);
-  beltInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  const beltData: Array<{
-    u: number;
-    v: number;
-    rad: number;
-    speed: number;
-    phase: number;
-    size: number;
-    tx: number;
-    ty: number;
-    tz: number;
-  }> = [];
-  let seed = 991;
-  const brnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < beltCount; i++) {
-    beltData.push({
-      u: brnd() * Math.PI * 2,
-      v: (brnd() - 0.5) * 5.5,
-      rad: 2.6 + brnd() * 5.2,
-      speed: 0.55 + brnd() * 0.4,
-      phase: brnd() * Math.PI * 2,
-      size: 0.26 + brnd() * 0.62,
-      tx: (brnd() - 0.5) * 2,
-      ty: (brnd() - 0.5) * 2,
-      tz: (brnd() - 0.5) * 2,
-    });
-  }
-  scene.add(beltInstanced);
-  const dummy = new THREE.Object3D();
-
-  // ---------------------------------------------------------------- model sprites
-  const iconGroup = new THREE.Group();
-  scene.add(iconGroup);
-
-  const deepseek = spinSprite('deepseek', 9.2);
-  const claude = spinSprite('claude', 8.2);
-  const gpt = spinSprite('openai', 6.8);
-  iconGroup.add(deepseek, claude, gpt);
-  // DeepSeek sweeps a faint comet tail behind it along the outer ring.
-  const tailCount = 26;
-  const tailGeo = new THREE.BufferGeometry();
-  const tailPos = new Float32Array(tailCount * 3);
-  tailGeo.setAttribute('position', new THREE.BufferAttribute(tailPos, 3));
-  const tailMat = new THREE.PointsMaterial({
-    color: '#5f8fe0',
-    size: 1.1,
-    map: glowTexture('rgba(190,220,255,1)', 64),
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    sizeAttenuation: true,
-  });
-  const deepseekTail = new THREE.Points(tailGeo, tailMat);
-  scene.add(deepseekTail);
-
-
-  // Gemini gets a custom four-point star, rendered as a 72-frame spritesheet
-  // so it also spins like the rest of the field.
-  const starFrames = (frames = 72, size = 192): HTMLCanvasElement[] => {
-    const out: HTMLCanvasElement[] = [];
-    for (let f = 0; f < frames; f++) {
-      const angle = (f / frames) * Math.PI * 2;
-      const c = document.createElement('canvas');
-      c.width = size;
-      c.height = size;
-      const ctx = c.getContext('2d')!;
-      const face = 0.5 + 0.5 * Math.cos(angle);
-      const halo = ctx.createRadialGradient(size / 2, size / 2, size * 0.05, size / 2, size / 2, size * 0.5);
-      halo.addColorStop(0, `rgba(255,206,120,${0.2 + face * 0.26})`);
-      halo.addColorStop(0.6, `rgba(210,120,60,${0.05 + face * 0.08})`);
-      halo.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(size / 2, size / 2, size * 0.48, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.save();
-      ctx.translate(size / 2, size / 2);
-      ctx.scale(Math.abs(Math.cos(angle)) * 0.92 + 0.08, 1);
-      ctx.globalAlpha = 0.3 + 0.7 * Math.abs(Math.cos(angle));
-      const R = size * 0.42;
-      const r = size * 0.11;
-      const sx = R * 0.34;
-      const grad = ctx.createLinearGradient(0, -R, 0, R);
-      // Gemini's real four-colour sparkle.
-      grad.addColorStop(0, '#4285f4');
-      grad.addColorStop(0.36, '#9b72cb');
-      grad.addColorStop(0.66, '#d96570');
-      grad.addColorStop(1, '#f2a33c');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, -R);
-      ctx.quadraticCurveTo(sx, -r, R, 0);
-      ctx.quadraticCurveTo(sx, r, 0, R);
-      ctx.quadraticCurveTo(-sx, r, -R, 0);
-      ctx.quadraticCurveTo(-sx, -r, 0, -R);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      out.push(c);
-    }
-    return out;
-  };
-  const geminiTextures = starFrames().map((cv) => {
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  });
-  const gemini = new THREE.Sprite(
+  const gemComa = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: geminiTextures[0],
+      map: glowTexture('rgba(255, 214, 148, 0.85)', 'rgba(156, 114, 215, 0.32)', 256),
       transparent: true,
       depthWrite: false,
-      alphaTest: 0.04,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.65,
     }),
   );
-  gemini.scale.setScalar(9.2);
-  gemini.userData.frames = geminiTextures;
-  gemini.userData.frameIndex = 0;
-  iconGroup.add(gemini);
+  gemComa.scale.setScalar(24);
+  gemComa.renderOrder = 5;
+  scene.add(gemComa);
 
-  const qwenIcons: THREE.Sprite[] = [];
+  const gemTrail = buildTrail(64, '#f5c074', 3.6, 0.82);
+
+  // Inner Rotation live orbiters (sleek luminous GPT & Claude energy comets circling the inner ring)
+  const gptLive = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texCache.openai, transparent: true, depthWrite: false }),
+  );
+  gptLive.scale.setScalar(10.2);
+  gptLive.renderOrder = 6;
+  scene.add(gptLive);
+  const gptTrail = buildTrail(34, '#f2ead8', 2.2, 0.56);
+
+  const claudeLive = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texCache.claude, transparent: true, depthWrite: false }),
+  );
+  claudeLive.scale.setScalar(11.4);
+  claudeLive.renderOrder = 6;
+  scene.add(claudeLive);
+  const claudeTrail = buildTrail(34, '#f09468', 2.4, 0.62);
+
+  // ---- Qwen Asteroid Belt (7 growing Qwen icons + 260 flowing 3D rocky asteroids + violet dust)
+  const qwenSprites: THREE.Sprite[] = [];
   for (let i = 0; i < QWEN_COUNT; i++) {
-    const s = spinSprite('qwen', QWEN_MODELS[i].scale);
-    iconGroup.add(s);
-    qwenIcons.push(s);
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: texCache.qwen, transparent: true, depthWrite: false }),
+    );
+    sp.scale.setScalar(QWEN_MODELS[i].scale);
+    sp.renderOrder = 5;
+    scene.add(sp);
+    qwenSprites.push(sp);
   }
 
-  // Model sizes written beside each Qwen icon ("0.5B", "7B", ... "397B").
-  // They share the belt's rigid rotation, so they never slide against the
-  // icons or the body labels.
-  const labelLayerEl = document.getElementById('label-layer')!;
-  const qwenTags: Array<{ el: HTMLDivElement; world: () => Vec3; size: number; w: number; h: number }> = [];
-  QWEN_MODELS.forEach((m, mIndex) => {
-    const el = document.createElement('div');
-    el.className = 'label label-size';
-    el.dataset.body = 'qwen';
-    el.innerHTML = `<span class="label-name">${m.size}</span>`;
-    labelLayerEl.appendChild(el);
-    qwenTags.push({
-      el,
-      world: () => qwenPosition(mIndex, time),
-      size: m.scale,
-      w: m.size.length * 7.4 + 6,
-      h: 16,
-    });
+  // 260 faceted 3D asteroids streaming continuously along the entire curved diagonal belt!
+  const rockCount = 260;
+  const rockGeo = new THREE.DodecahedronGeometry(0.68, 0);
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: '#9b96c8',
+    roughness: 0.84,
+    metalness: 0.18,
+    flatShading: true,
   });
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  rocks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-  // Grok satellite: an X logo inside a satellite body with solar panels.
+  const rockData: Array<{
+    u0: number;
+    across: number;
+    yOff: number;
+    speed: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    phase: number;
+  }> = [];
+  let rSeed = 2026;
+  const rrnd = () => {
+    rSeed = (rSeed * 1664525 + 1013904223) >>> 0;
+    return rSeed / 4294967296;
+  };
+  const rockColor = new THREE.Color();
+  for (let i = 0; i < rockCount; i++) {
+    const u0 = rrnd();
+    // Spread smoothly across a belt width of ~14 world units (denser near spine)
+    const across = (rrnd() + rrnd() - 1) * 9.5;
+    const yOff = (rrnd() - 0.5) * 4.4;
+    const baseS = 0.28 + Math.pow(rrnd(), 1.8) * 1.15;
+    rockData.push({
+      u0,
+      across,
+      yOff,
+      speed: 0.008 + rrnd() * 0.011,
+      sx: baseS * (0.75 + rrnd() * 0.55),
+      sy: baseS * (0.65 + rrnd() * 0.5),
+      sz: baseS * (0.75 + rrnd() * 0.55),
+      rx: (rrnd() - 0.5) * 1.4,
+      ry: (rrnd() - 0.5) * 1.4,
+      rz: (rrnd() - 0.5) * 1.4,
+      phase: rrnd() * TAU,
+    });
+    // Natural rocky mineral tint: basalt charcoal-slate with subtle Qwen amethyst highlights
+    const mix = rrnd();
+    rockColor.setRGB(
+      0.42 + mix * 0.22,
+      0.40 + mix * 0.16,
+      0.52 + mix * 0.34,
+    );
+    rocks.setColorAt(i, rockColor);
+  }
+  if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+  scene.add(rocks);
+  const dummy = new THREE.Object3D();
+
+  // Belt stardust motes
+  const beltDustCount = 240;
+  const beltDustPos = new Float32Array(beltDustCount * 3);
+  for (let i = 0; i < beltDustCount; i++) {
+    const p = beltCurvePoint(-0.04 + rrnd() * 1.08);
+    const across = (rrnd() + rrnd() - 1) * 11.5;
+    beltDustPos[i * 3] = p.x + p.nx * across;
+    beltDustPos[i * 3 + 1] = (rrnd() - 0.5) * 4.0 + 1.2;
+    beltDustPos[i * 3 + 2] = p.z + p.nz * across;
+  }
+  const beltDustGeo = new THREE.BufferGeometry();
+  beltDustGeo.setAttribute('position', new THREE.BufferAttribute(beltDustPos, 3));
+  const beltDust = new THREE.Points(
+    beltDustGeo,
+    new THREE.PointsMaterial({
+      color: '#b2a6ff',
+      size: 1.45,
+      map: glowTexture('rgba(220,210,255,0.9)', 'rgba(130,115,240,0.2)', 64),
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  scene.add(beltDust);
+
+  // ---- Grok Observation Satellite (authentic Grok emblem + solar arrays + tracking radar dish)
   const satellite = new THREE.Group();
+  const dishPivot = new THREE.Group();
+  const radarRingMat = new THREE.MeshBasicMaterial({
+    color: '#9fc4ff',
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const radarRing = new THREE.Mesh(new THREE.RingGeometry(1.8, 2.2, 32), radarRingMat);
+  let satBeaconMat: THREE.MeshBasicMaterial;
   {
-    const xTex = new THREE.CanvasTexture(iconCanvas('x', 192));
-    xTex.colorSpace = THREE.SRGBColorSpace;
-    const xSprite = new THREE.Sprite(
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 5.2, 4.0),
+      new THREE.MeshStandardMaterial({
+        color: '#1b2234',
+        roughness: 0.34,
+        metalness: 0.78,
+        emissive: '#121a2d',
+        emissiveIntensity: 0.55,
+      }),
+    );
+    satellite.add(chassis);
+
+    const grokSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: xTex,
+        map: texCache.grok,
         transparent: true,
         depthWrite: false,
         depthTest: false,
-        alphaTest: 0.05,
       }),
     );
-    xSprite.scale.setScalar(8.0);
-    satellite.add(xSprite);
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 3.2, 2.4),
-      new THREE.MeshStandardMaterial({
-        color: '#161a26',
-        roughness: 0.3,
-        metalness: 0.8,
-        emissive: '#1a2238',
-        emissiveIntensity: 0.5,
-      }),
-    );
-    satellite.add(body);
+    grokSprite.scale.setScalar(8.4);
+    grokSprite.position.set(0, 0.3, 0);
+    grokSprite.renderOrder = 7;
+    satellite.add(grokSprite);
+
+    const panelTex = makeSolarPanelTexture();
     const panelMat = new THREE.MeshStandardMaterial({
-      color: '#3a63d8',
-      roughness: 0.22,
-      metalness: 0.75,
-      emissive: '#10295e',
-      emissiveIntensity: 0.7,
+      map: panelTex,
+      roughness: 0.24,
+      metalness: 0.65,
+      emissive: '#132856',
+      emissiveIntensity: 0.55,
     });
+    const strutMat = new THREE.MeshStandardMaterial({ color: '#c4cad8', metalness: 0.82, roughness: 0.28 });
     for (const side of [-1, 1]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.9, 0.14), panelMat);
-      panel.position.x = side * 4.3;
-      satellite.add(panel);
-      const strut = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.12, 2.0, 6),
-        new THREE.MeshStandardMaterial({ color: '#c9c6bc', metalness: 0.8, roughness: 0.3 }),
-      );
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.2, 0.22), panelMat);
+      wing.position.set(side * 7.2, 0, 0);
+      satellite.add(wing);
+
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.8, 8), strutMat);
       strut.rotation.z = Math.PI / 2;
-      strut.position.x = side * 1.9;
+      strut.position.set(side * 3.4, 0, 0);
       satellite.add(strut);
     }
+
+    // Parabolic radar dish on top mast
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 2.2, 8), strutMat);
+    mast.position.set(0, 3.4, 0);
+    satellite.add(mast);
+
+    dishPivot.position.set(0, 4.5, 0);
     const dish = new THREE.Mesh(
-      new THREE.ConeGeometry(1.7, 1.2, 20, 1, true),
+      new THREE.ConeGeometry(2.5, 1.35, 22, 1, true),
       new THREE.MeshStandardMaterial({
-        color: '#d8d4c8',
+        color: '#dde2ee',
         side: THREE.DoubleSide,
-        roughness: 0.45,
-        metalness: 0.5,
+        roughness: 0.4,
+        metalness: 0.55,
       }),
     );
-    dish.position.set(0, 2.9, 0.4);
-    dish.rotation.x = Math.PI;
-    satellite.add(dish);
-    const mast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.1, 0.1, 1.3, 6),
-      new THREE.MeshStandardMaterial({ color: '#c9c6bc', metalness: 0.8, roughness: 0.3 }),
+    dish.rotation.x = Math.PI / 2;
+    dishPivot.add(dish);
+
+    const feed = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 10, 10),
+      new THREE.MeshBasicMaterial({ color: '#b4d2ff' }),
     );
-    mast.position.set(0, 2.1, 0.4);
-    satellite.add(mast);
-    // blinking beacon
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 8, 8),
-      new THREE.MeshBasicMaterial({ color: '#ff5a3c' }),
-    );
-    beacon.position.set(-3.0, 1.4, 1.2);
-    beacon.name = 'beacon';
+    feed.position.set(0, 0, 0.85);
+    dishPivot.add(feed);
+
+    radarRing.position.set(0, 0, 1.4);
+    dishPivot.add(radarRing);
+    satellite.add(dishPivot);
+
+    satBeaconMat = new THREE.MeshBasicMaterial({ color: '#ff5240' });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 10), satBeaconMat);
+    beacon.position.set(-2.4, 2.4, 2.1);
     satellite.add(beacon);
   }
-  iconGroup.add(satellite);
+  scene.add(satellite);
 
-  // ---------------------------------------------------------------- labels
+  // ---------------------------------------------------------------------------
+  // DOM Overlay Elements (3D-anchored, GPU-composited, zero reflow per frame!)
+  // ---------------------------------------------------------------------------
+
   const labelLayer = document.getElementById('label-layer')!;
-  const labels: LabelEntry[] = LABEL_DEFS.map((def) => {
-    const el = document.createElement('div');
-    el.className = 'label';
-    el.dataset.body = def.id;
-    el.innerHTML = `<span class="label-name"><span class="label-dot"></span>${def.caption}</span>`;
-    (el.querySelector('.label-dot') as HTMLElement).style.background = BODIES[def.id].accent;
-    labelLayer.appendChild(el);
-    let world: () => Vec3;
-    switch (def.id) {
-      case 'deepseek':
-        world = () => outerPosition(time);
-        break;
-      case 'gemini':
-        world = () => geminiOuterPosition(time);
-        break;
-      case 'claude':
-        world = () => claudePosition(time);
-        break;
-      case 'gpt':
-        world = () => gptPosition(time);
-        break;
-      case 'qwen':
-        world = () => qwenPosition(1, time);
-        break;
-      case 'satellite':
-        world = () => satellitePosition(time);
-        break;
-      case 'asteroid':
-        world = () => beltPosition(time);
-        break;
-    }
-    const entry: LabelEntry = {
-      id: def.id,
-      el,
-      world,
-      offsetX: def.offsetX,
-      offsetY: def.offsetY,
-      size: def.size,
-      width: def.caption.length * 7 + 34,
-    };
-    return entry;
-  });
-  // Bind labels to their live sprites so they follow the animated bodies.
-  const bindLabel = (id: BodyId, sprite: THREE.Object3D) => {
-    const l = labels.find((x) => x.id === id);
-    if (l) l.sprite = sprite;
-  };
-  bindLabel('deepseek', deepseek);
-  bindLabel('gemini', gemini);
-  bindLabel('claude', claude);
-  bindLabel('gpt', gpt);
-  // (satellite is bound after its sprite is created below)
-  bindLabel('satellite', satellite);
-  for (const l of labels) {
-    if (!l.sprite && l.id === 'asteroid') {
-      // transient belt label follows a virtual sprite at the belt anchor
-      l.sprite = new THREE.Sprite(new THREE.SpriteMaterial());
-      l.sprite.scale.setScalar(4);
-    }
-  }
-
-  // Measure label boxes once so placement and collision use real widths.
-  const measureLabels = () => {
-    for (const l of labels) {
-      const w = l.el.offsetWidth;
-      if (w > 0) l.width = w;
-    }
-  };
-  measureLabels();
-  if (document.fonts?.ready) {
-    void document.fonts.ready.then(() => {
-      measureLabels();
-      measureUi();
-    });
-  }
-
-  // ---------------------------------------------------------------- station captions
-  // Each station's line is written beside its place on the revolution ring
-  // instead of in a side panel. Narrow layouts show the active line under the
-  // diagram with the eight station numbers as a quiet index beneath it.
   const railEl = document.getElementById('phase-rail')!;
-  const captions = PHASES.map((phase, i) => {
+  const pinEl = document.getElementById('pin')!;
+
+  // Red "You are here" teardrop map pin (matches the meme!)
+  pinEl.innerHTML =
+    '<svg class="pin-svg" viewBox="0 0 20 26" aria-hidden="true"><path d="M10 0C4.48 0 0 4.48 0 10c0 6.8 10 16 10 16s10-9.2 10-16C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg><span class="pin-label">You are here</span>';
+
+  // Station captions (all 10 meme captions)
+  const captions = STATIONS.map((st, i) => {
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = 'phase-step';
+    el.className = `phase-step is-${st.size}`;
     el.dataset.index = String(i);
-    el.dataset.body = PHASE_BODY[i] ?? 'gpt';
-    el.dataset.align = 'center';
-    el.innerHTML = `<span class="phase-index">${String(i + 1).padStart(2, '0')}</span><span class="phase-text">${phase.title}</span>`;
+    el.dataset.body = st.body;
+    el.dataset.ring = st.ring;
+    const htmlLines = st.lines.map((l) => `<span class="phase-line">${l}</span>`).join('');
+    el.innerHTML = `<span class="phase-index">${String(i + 1).padStart(2, '0')}</span><span class="phase-text">${htmlLines}</span>`;
     el.addEventListener('click', () => hooks.onStation(i));
     railEl.appendChild(el);
-    return {
-      i,
-      text: phase.title,
-      // Station centre: middle of the eighth of the revolution it owns.
-      a: ((i + 0.5) / PHASES.length) * Math.PI * 2,
-      el,
-      w: 160,
-      h: 44,
-    };
+    return { i, st, el };
   });
-  const measureCaptions = () => {
-    for (const c of captions) {
-      const w = c.el.offsetWidth;
-      const h = c.el.offsetHeight;
-      if (w > 0) c.w = w;
-      if (h > 0) c.h = h;
-    }
-  };
-  measureCaptions();
 
-  // ---------------------------------------------------------------- interaction helpers
+  // Architectural / cosmic diagram labels inked directly in 3D space
+  interface WorldLabel {
+    id: string;
+    body?: BodyId;
+    el: HTMLDivElement;
+    world: () => Vec3;
+    isPlate?: boolean;
+    isSize?: boolean;
+    baseScale?: number;
+  }
+
+  const worldLabels: WorldLabel[] = [];
+
+  const addWorldLabel = (cfg: {
+    id: string;
+    body?: BodyId;
+    className: string;
+    html: string;
+    world: () => Vec3;
+    isPlate?: boolean;
+    isSize?: boolean;
+    baseScale?: number;
+  }) => {
+    const el = document.createElement('div');
+    el.className = cfg.className;
+    if (cfg.body) el.dataset.body = cfg.body;
+    el.innerHTML = cfg.html;
+    labelLayer.appendChild(el);
+    worldLabels.push({
+      id: cfg.id,
+      body: cfg.body,
+      el,
+      world: cfg.world,
+      isPlate: cfg.isPlate,
+      isSize: cfg.isSize,
+      baseScale: cfg.baseScale ?? 1,
+    });
+  };
+
+  // "Rotation" in the center of the inner ring
+  addWorldLabel({
+    id: 'plate-rotation',
+    className: 'label label-plate is-rotation',
+    html: 'Rotation',
+    world: () => ({ x: HUB_X, y: 0.6, z: HUB_Z }),
+    isPlate: true,
+  });
+
+  // "Revolution" along the upper-left arc of the middle ring (exact meme placement!)
+  addWorldLabel({
+    id: 'plate-revolution',
+    className: 'label label-plate is-revolution',
+    html: 'Revolution',
+    world: () => revolutionPoint(-2.34, 0.8, REVOLUTION_RADIUS + 10.5),
+    isPlate: true,
+  });
+
+  // "Grok observation satellite / @Grok is this true?" directly under the satellite
+  addWorldLabel({
+    id: 'grok-label',
+    body: 'satellite',
+    className: 'label label-callout is-grok',
+    html: '<span class="callout-main">Grok observation satellite</span><span class="callout-sub">@Grok is this true?</span>',
+    world: () => {
+      const s = satellitePosition(time);
+      return narrow
+        ? { x: s.x + 15.5, y: s.y - 2.0, z: s.z }
+        : { x: s.x, y: s.y - 2.0, z: s.z + 11.5 };
+    },
+  });
+
+  // "Qwen Asteroid Belt" below-right of the belt
+  addWorldLabel({
+    id: 'qwen-belt-label',
+    body: 'asteroid',
+    className: 'label label-callout is-belt',
+    html: '<span class="callout-main">Qwen Asteroid Belt</span>',
+    world: () => (narrow ? { x: 96, y: 0.8, z: 62 } : beltPosition(time)),
+  });
+
+  // 7 Qwen model weight tags ("0.5B" .. "397B") tucked cleanly beside each Qwen icon
+  const qwenTagEntries: Array<{ el: HTMLDivElement; idx: number }> = [];
+  QWEN_MODELS.forEach((m, idx) => {
+    const el = document.createElement('div');
+    el.className = 'label label-size';
+    el.dataset.body = 'qwen';
+    el.textContent = m.size;
+    labelLayer.appendChild(el);
+    qwenTagEntries.push({ el, idx });
+    worldLabels.push({
+      id: `qwen-size-${m.size}`,
+      body: 'qwen',
+      el,
+      isSize: true,
+      world: () => {
+        const p = qwenPosition(idx, time);
+        const u = 0.05 + (idx / (QWEN_COUNT - 1)) * 0.9;
+        const curve = beltCurvePoint(u);
+        const offset = m.scale * 0.56 + 6.4;
+        return {
+          x: p.x + curve.nx * offset,
+          y: p.y,
+          z: p.z + curve.nz * offset,
+        };
+      },
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage & Resize
+  // ---------------------------------------------------------------------------
+
+  let width = 1;
+  let height = 1;
+  let narrow = false;
+  let stage = { x: 0, y: 0, halfW: 1, halfH: 1 };
+  let captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
+
+  const mastheadEl = document.querySelector<HTMLElement>('.masthead');
+  const footnoteEl = document.querySelector<HTMLElement>('.footnote');
+
+  function measureUi() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    narrow = w <= 900;
+    const mast = mastheadEl?.getBoundingClientRect();
+    const foot = footnoteEl?.getBoundingClientRect();
+    let left: number;
+    let right: number;
+    let top: number;
+    let bottom: number;
+    if (!narrow) {
+      left = 20;
+      right = w - 20;
+      top = Math.max(24, (mast?.bottom ?? 52) - 8);
+      bottom = (foot?.top ?? h - 36) - 8;
+      captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
+    } else {
+      left = 10;
+      right = w - 10;
+      top = (mast?.bottom ?? 48) + 8;
+      const active = railEl.querySelector<HTMLElement>('.phase-step.is-active');
+      const rect = active?.getBoundingClientRect();
+      const visible = !!rect && rect.height > 0;
+      captionBand = {
+        left: rect?.left ?? 0,
+        top: rect?.top ?? h - 96,
+        right: rect?.right ?? 0,
+        bottom: rect?.bottom ?? h - 96,
+        visible,
+      };
+      bottom = (visible ? rect!.top : h - 104) - 12;
+      for (const c of captions) {
+        c.el.style.transform = '';
+        c.el.style.opacity = '';
+      }
+    }
+    stage = {
+      x: (left + right) / 2,
+      y: (top + bottom) / 2,
+      halfW: Math.max(80, (right - left) / 2),
+      halfH: Math.max(80, (bottom - top) / 2),
+    };
+  }
+
+  const resize = () => {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    measureUi();
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  // ---------------------------------------------------------------------------
+  // Picking & Hover
+  // ---------------------------------------------------------------------------
+
   const bodyPositions = new Map<BodyId, Vec3>();
   const tmpV = new THREE.Vector3();
   const tmpW = new THREE.Vector3();
   const focalPx = () => height / 2 / Math.tan((CAMERA_FOV * Math.PI) / 360);
 
   const setHover = (id: BodyId | null) => {
-    for (const l of labels) l.el.classList.toggle('is-hover', l.id === id);
+    for (const wl of worldLabels) {
+      if (wl.body) wl.el.classList.toggle('is-hover', wl.body === id);
+    }
     hooks.onHover(id);
   };
 
@@ -916,12 +1202,11 @@ export function createScene(
       const sx = (tmpW.x * 0.5 + 0.5) * rect.width + rect.left;
       const sy = (-tmpW.y * 0.5 + 0.5) * rect.height + rect.top;
       const dCam = camera.position.distanceTo(tmpV.set(p.x, p.y, p.z));
-      const iconR = (BODY_SIZES[id] * 0.5 * focal) / Math.max(1, dCam);
-      const tol = clampN(iconR * 1.15, 18, 64);
+      const iconR = (BODY_PICK_RADIUS[id] * 0.5 * focal) / Math.max(1, dCam);
+      const tol = clampN(iconR * 1.35, 20, 74);
       const d = Math.hypot(sx - clientX, sy - clientY);
       if (d > tol) continue;
-      // Prefer the body nearest the pointer; break ties by camera depth.
-      const score = d / tol + (tmpW.z + 1) * 0.12;
+      const score = d / tol + (tmpW.z + 1) * 0.08;
       if (score < bestScore) {
         bestScore = score;
         best = id;
@@ -930,100 +1215,18 @@ export function createScene(
     return best;
   };
 
-  // ---------------------------------------------------------------- resize & stage
-  let width = 1;
-  let height = 1;
-  const mastheadEl = document.querySelector<HTMLElement>('.masthead');
-  const footnoteEl = document.querySelector<HTMLElement>('.footnote');
-  // The free stage: the part of the viewport the diagram is framed inside.
-  // Desktop captions ring the diagram inside it; on narrow screens the active
-  // caption sits below it and the eight station numbers form an index.
-  let stage = { x: 0, y: 0, halfW: 1, halfH: 1 };
-  let narrow = false;
-  let captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
+  // ---------------------------------------------------------------------------
+  // Main Animation Loop
+  // ---------------------------------------------------------------------------
 
-  function measureUi() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    narrow = w <= 1100;
-    const mast = mastheadEl?.getBoundingClientRect();
-    const foot = footnoteEl?.getBoundingClientRect();
-    measureCaptions();
-    let left: number;
-    let top: number;
-    let right: number;
-    let bottom: number;
-    if (!narrow) {
-      left = 24;
-      top = (mast?.bottom ?? 58) + 10;
-      right = w - 24;
-      bottom = (foot?.top ?? h - 40) - 8;
-      captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
-    } else {
-      left = 8;
-      right = w - 8;
-      top = (mast?.bottom ?? 48) + 8;
-      const active = railEl.querySelector<HTMLElement>('.phase-step.is-active');
-      const rect = active?.getBoundingClientRect();
-      const visible = !!rect && rect.height > 0;
-      captionBand = {
-        left: rect?.left ?? 0,
-        top: rect?.top ?? h - 84,
-        right: rect?.right ?? 0,
-        bottom: rect?.bottom ?? h - 84,
-        visible,
-      };
-      bottom = (visible ? rect!.top : h - 84) - 14;
-      // The narrow layout is pure CSS; drop the desktop inline placement.
-      for (const c of captions) {
-        c.el.style.transform = '';
-        c.el.style.opacity = '';
-        c.el.style.pointerEvents = '';
-      }
-    }
-    if (right - left < 140 || bottom - top < 140) {
-      left = Math.min(left, w * 0.2);
-      right = Math.max(right, w * 0.8);
-      top = Math.min(top, h * 0.15);
-      bottom = Math.max(bottom, h * 0.6);
-    }
-    stage = {
-      x: (left + right) / 2,
-      y: (top + bottom) / 2,
-      halfW: Math.max(60, (right - left) / 2),
-      halfH: Math.max(60, (bottom - top) / 2),
-    };
-  }
-
-  const resize = () => {
-    width = window.innerWidth;
-    height = window.innerHeight;
-    renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    measureUi();
-  };
-  resize();
-  window.addEventListener('resize', resize);
-  const uiObserver =
-    typeof ResizeObserver === 'function'
-      ? new ResizeObserver(() => measureUi())
-      : null;
-  for (const el of [mastheadEl, footnoteEl, railEl]) {
-    if (el) uiObserver?.observe(el);
-  }
-
-  // ---------------------------------------------------------------- loop
   let raf = 0;
   let last = performance.now();
-  let time = 18; // start where the cycle is mid-stride and the pin sits on GPT
+  let time = 2; // clean starting state where DeepSeek is soaring near top-left & Gemini near top
   let hoveredId: BodyId | null = null;
-  const pinEl = document.getElementById('pin');
   let pinStation: number | null = null;
   let captionActive = -1;
-  let pinAngle = (time / ORBIT_PERIOD) * Math.PI * 2;
 
-  const applyCaption = (idx: number) => {
+  const applyActiveStation = (idx: number) => {
     if (idx === captionActive) return;
     captionActive = idx;
     for (const c of captions) {
@@ -1032,45 +1235,31 @@ export function createScene(
       if (on) c.el.setAttribute('aria-current', 'true');
       else c.el.removeAttribute('aria-current');
     }
-    const focusBody = PHASE_BODY[idx] ?? null;
-    for (const l of labels) l.el.classList.toggle('is-active', l.id === focusBody);
-    // The narrow caption band sizes to the active line, so re-measure it.
     if (narrow) measureUi();
   };
 
-  // Loop names inked on the rings: REVOLUTION travels with the outer cycle,
-  // ROTATION sits inside the inner ring beside the core.
-  const plates = [
-    { text: 'REVOLUTION', cls: 'label-plate', a: -2.2, r: OUTER_RADIUS + 7, follow: false, pad: 52 },
-    { text: 'ROTATION', cls: 'label-plate is-inner', a: Math.PI - 0.5, r: 15.5, follow: false, pad: 32 },
-  ].map((d) => {
-    const el = document.createElement('span');
-    el.className = `label ${d.cls}`;
-    el.textContent = d.text;
-    labelLayer.appendChild(el);
-    return { ...d, el };
-  });
-
-  const spin = (s: THREE.Sprite, speed: number, phaseOffset: number) => {
-    const frames = s.userData.frames as THREE.Texture[];
-    const idx = Math.floor(wrap01(time * speed + phaseOffset) * frames.length) % frames.length;
-    if (s.userData.frameIndex !== idx) {
-      s.userData.frameIndex = idx;
-      (s.material as THREE.SpriteMaterial).map = frames[idx];
-      (s.material as THREE.SpriteMaterial).needsUpdate = true;
-    }
+  const project3D = (p: Vec3, homeDist: number) => {
+    tmpV.set(p.x, p.y, p.z).project(camera);
+    const sx = (tmpV.x * 0.5 + 0.5) * width;
+    const sy = (-tmpV.y * 0.5 + 0.5) * height;
+    const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
+    // Viewport-proportional scale so 1280x720, 1440x900, and 4K keep exact ring-to-text proportions.
+    const vpFit = narrow ? 1 : clampN(Math.min(width / 1420, height / 860), 0.78, 1.12);
+    const rawScale = (homeDist / Math.max(20, dCam)) * vpFit;
+    const scale = motion.reduced ? vpFit : clampN(Math.pow(rawScale, 0.88), 0.34, 1.85);
+    const onScreen =
+      tmpV.z > -1 && tmpV.z < 1 && sx > -180 && sx < width + 180 && sy > -120 && sy < height + 120;
+    return { sx, sy, scale, onScreen, ndcZ: tmpV.z };
   };
 
   const animate = (now: number) => {
     raf = requestAnimationFrame(animate);
-    // Cap only long stalls (hidden tab): the cycle should keep wall-clock
-    // pace on slow machines instead of dilating with the frame time.
-    const dt = Math.min(0.5, (now - last) / 1000);
+    const dt = Math.min(0.5, Math.max(0, (now - last) / 1000));
     last = now;
-    if (!motion.paused) time += dt * (motion.reduced ? 0.35 : 1);
+    if (!motion.paused) time += dt * (motion.reduced ? 0.3 : 1);
 
     const activeIdx = pinStation ?? phaseIndex(time);
-    applyCaption(activeIdx);
+    applyActiveStation(activeIdx);
 
     const pose = cameraPose(time, motion, {
       width,
@@ -1081,960 +1270,249 @@ export function createScene(
       stageHalfH: stage.halfH,
       compact: narrow,
     });
-    // Text scales with the zoom so captions and labels shrink when the camera
-    // pulls back and grow when it pushes in, instead of staying a fixed pixel
-    // size while the diagram changes around them. The home pose (depth 0)
-    // keeps the design size of 1.
-    // Under reduced motion the text keeps its CSS size, like the rest of the
-    // page, so it never jumps with the zoom.
-    const textScale = motion.reduced
-      ? 1
-      : clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
 
-    // Lens shift: off-axis projection that centres the diagram's bounding box
-    // on the free stage. It is solved once for the home view and reused for
-    // every orbit angle, so dragging never nudges the projection around.
     camera.setViewOffset(width, height, pose.lensX, pose.lensY, width, height);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.lookAt(pose.lx, pose.ly, pose.lz);
     camera.updateMatrixWorld();
 
-    // Fog is proportional to the viewing distance so zooming never washes the
-    // system out and a portrait fit keeps the same gentle depth as desktop.
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.density = 0.36 / pose.dist;
+      scene.fog.density = 0.24 / pose.dist;
     }
 
-    // stars drift almost imperceptibly
-    starFar.rotation.y = time * 0.0035;
-    starMid.rotation.y = -time * 0.006;
-    dust.rotation.z = time * 0.008;
-    // A slow twinkle: the two star shells breathe out of step.
-    starFar.rotation.x = Math.sin(time * 0.05) * 0.02;
-    (starFar.material as THREE.PointsMaterial).opacity = 0.68 + 0.14 * Math.sin(time * 0.9);
-    (starMid.material as THREE.PointsMaterial).opacity = 0.78 + 0.14 * Math.sin(time * 1.3 + 1.1);
+    // ---- Sky & twinkling stars
+    skyMat.uniforms.uTime.value = time;
+    starFar.mat.uniforms.uTime.value = time;
+    starMid.mat.uniforms.uTime.value = time;
+    starFar.points.rotation.y = time * 0.0022;
+    starMid.points.rotation.y = -time * 0.004;
 
-    // core pulse
-    const pulse = 0.5 + 0.5 * Math.sin(time * 0.7);
-    coreGlow.material.opacity = 0.3 + pulse * 0.05;
-    coreGlow.scale.setScalar(13 + pulse);
-    core.rotation.y = time * 0.12;
-    core.rotation.x = Math.sin(time * 0.07) * 0.2;
-    coreHalo.rotation.z = time * 0.06;
-    coreHalo2.rotation.z = -time * 0.04;
-    (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
-
-    // The core breathes with the clock and flares briefly when a station
-    // becomes active (a pinned station stays lit while it holds).
-    const sinceStation = pinStation !== null ? 0 : wrap01(time / ORBIT_PERIOD + 0.12) * PHASES.length;
-    const bloom = pinStation !== null ? 0.4 : Math.pow(1 - Math.min(1, sinceStation - Math.floor(sinceStation)), 2.2);
-    coreGlow.material.opacity += bloom * 0.16;
-    coreGlow.scale.setScalar(13 + pulse + bloom * 3.5);
-    coreHalo.material.opacity = 0.42 + bloom * 0.3;
-    coreHalo.scale.setScalar(1 + bloom * 0.12);
-    coreHalo2.material.opacity = 0.2 + bloom * 0.16;
-
-    // orbit ring beads
-    for (const ring of rings) {
-      const u = wrap01(time / ORBIT_PERIOD + ring.index * 0.21);
-      const a = ring.phase + u * Math.PI * 2;
-      ring.pulse.position.set(
-        CENTER_X + Math.cos(a) * ring.radius,
-        ring.y + 0.25,
-        CENTER_Z + Math.sin(a) * ring.radius * ring.zScale,
-      );
-      (ring.pulse.material as THREE.MeshBasicMaterial).opacity =
-        0.4 + 0.2 * Math.sin(time * 2 + ring.index);
+    // Occasional distant shooting star
+    const meteorCycle = (time * 0.09) % 1;
+    if (!motion.reduced && meteorCycle < 0.08) {
+      const mT = meteorCycle / 0.08;
+      meteor.position.set(-220 + mT * 260, -45 + mT * 18, -160 + mT * 95);
+      meteorMat.opacity = Math.sin(mT * Math.PI) * 0.52;
+    } else {
+      meteorMat.opacity = 0;
     }
 
-    const ds = outerPosition(time);
-    deepseek.position.set(ds.x, ds.y, ds.z);
-    bodyPositions.set('deepseek', ds);
-    for (let i = 0; i < tailCount; i++) {
-      const t2 = outerPosition(time - (i + 1) * 0.22);
-      tailPos[i * 3] = t2.x;
-      tailPos[i * 3 + 1] = t2.y + 0.15;
-      tailPos[i * 3 + 2] = t2.z;
-    }
-    tailGeo.attributes.position.needsUpdate = true;
+    // ---- Rotation core subtle breathing
+    const corePulse = 0.5 + 0.5 * Math.sin(time * 0.9);
+    coreGlow.material.opacity = 0.32 + corePulse * 0.08;
+    coreGlow.scale.setScalar(26 + corePulse * 2.5);
 
-    const gm = geminiOuterPosition(time);
-    gemini.position.set(gm.x, gm.y, gm.z);
-    bodyPositions.set('gemini', gm);
+    // ---- DeepSeek live comet + multi-stream plasma tail
+    const dsPos = outerPosition(time);
+    dsLive.position.set(dsPos.x, dsPos.y, dsPos.z);
+    dsComa.position.set(dsPos.x, dsPos.y - 0.1, dsPos.z);
+    bodyPositions.set('deepseek', dsPos);
+    // Coma glows brightest near "reclaims the throne!", cools slightly near "is garbage!"
+    const dsAng = deepseekAngle(time);
+    const dsHype = 0.55 + 0.45 * Math.cos(dsAng + 2.1);
+    dsComa.material.opacity = 0.42 + dsHype * 0.44;
+    dsComa.scale.setScalar(20 + dsHype * 11);
+
+    for (let i = 0; i < dsTrailMain.count; i++) {
+      const p = outerPosition(time - i * 0.14);
+      dsTrailMain.pos[i * 3] = p.x;
+      dsTrailMain.pos[i * 3 + 1] = p.y - 0.15;
+      dsTrailMain.pos[i * 3 + 2] = p.z;
+    }
+    dsTrailMain.geo.attributes.position.needsUpdate = true;
+
+    for (let i = 0; i < dsTrailDust.count; i++) {
+      const p = outerPosition(time - i * 0.2);
+      const spread = (i / dsTrailDust.count) * 4.5;
+      dsTrailDust.pos[i * 3] = p.x + Math.sin(i * 3.7 + time * 0.6) * spread;
+      dsTrailDust.pos[i * 3 + 1] = p.y + Math.cos(i * 2.3) * spread * 0.35;
+      dsTrailDust.pos[i * 3 + 2] = p.z + Math.cos(i * 4.1 + time * 0.5) * spread;
+    }
+    dsTrailDust.geo.attributes.position.needsUpdate = true;
+
+    // Update the 3 iconic curved blue speed streaks trailing behind DeepSeek
+    for (const sk of dsStreaks) {
+      for (let i = 0; i < sk.segs; i++) {
+        const p = outerPosition(time - i * 0.28);
+        const pNext = outerPosition(time - i * 0.28 - 0.12);
+        const tx = p.x - pNext.x;
+        const tz = p.z - pNext.z;
+        const len = Math.hypot(tx, tz) || 1;
+        const nx = -tz / len;
+        const nz = tx / len;
+        const spread = sk.offset * (1 + (i / sk.segs) * 0.75);
+        sk.arr[i * 3] = p.x + nx * spread;
+        sk.arr[i * 3 + 1] = p.y - 0.1;
+        sk.arr[i * 3 + 2] = p.z + nz * spread;
+      }
+      sk.geo.attributes.position.needsUpdate = true;
+    }
+
+    // ---- Gemini live orbiter (dynamically brightens on launch, dims when ignored!)
+    const gemPos = geminiOuterPosition(time);
+    const gemLum = geminiLuminance(time);
+    gemLive.position.set(gemPos.x, gemPos.y, gemPos.z);
+    gemLive.scale.setScalar(11.6 + gemLum * 3.6);
+    gemLive.material.opacity = 0.62 + gemLum * 0.38;
+    gemLive.material.rotation = Math.sin(time * 0.6) * 0.12;
+    gemComa.position.set(gemPos.x, gemPos.y - 0.1, gemPos.z);
+    gemComa.material.opacity = 0.24 + gemLum * 0.58;
+    gemComa.scale.setScalar(16 + gemLum * 14);
+    bodyPositions.set('gemini', gemPos);
+
+    for (let i = 0; i < gemTrail.count; i++) {
+      const p = geminiOuterPosition(time - i * 0.12);
+      gemTrail.pos[i * 3] = p.x;
+      gemTrail.pos[i * 3 + 1] = p.y - 0.2;
+      gemTrail.pos[i * 3 + 2] = p.z;
+    }
+    gemTrail.geo.attributes.position.needsUpdate = true;
+
+    // ---- Inner Rotation live orbiters (GPT + Claude orbiting opposite on the same ring!)
+    const gp = gptPosition(time);
+    gptLive.position.set(gp.x, gp.y, gp.z);
+    gptLive.material.rotation = -time * 0.22; // smooth in-plane rotation, never disappears edge-on
+    bodyPositions.set('gpt', gp);
+    for (let i = 0; i < gptTrail.count; i++) {
+      const p = gptPosition(time - i * 0.1);
+      gptTrail.pos[i * 3] = p.x;
+      gptTrail.pos[i * 3 + 1] = p.y - 0.2;
+      gptTrail.pos[i * 3 + 2] = p.z;
+    }
+    gptTrail.geo.attributes.position.needsUpdate = true;
 
     const cl = claudePosition(time);
-    claude.position.set(cl.x, cl.y, cl.z);
+    claudeLive.position.set(cl.x, cl.y, cl.z);
+    claudeLive.material.rotation = time * 0.16;
     bodyPositions.set('claude', cl);
+    for (let i = 0; i < claudeTrail.count; i++) {
+      const p = claudePosition(time - i * 0.1);
+      claudeTrail.pos[i * 3] = p.x;
+      claudeTrail.pos[i * 3 + 1] = p.y - 0.2;
+      claudeTrail.pos[i * 3 + 2] = p.z;
+    }
+    claudeTrail.geo.attributes.position.needsUpdate = true;
 
-    const gp = gptPosition(time);
-    gpt.position.set(gp.x, gp.y, gp.z);
-    bodyPositions.set('gpt', gp);
+    // ---- Landmark illumination as orbiters sweep past
+    for (const lm of landmarkSprites) {
+      const st = STATIONS[lm.stationIndex];
+      const prox = stationProximity(st, time);
+      const pinned = pinStation === lm.stationIndex ? 1 : 0;
+      const boost = Math.max(prox, pinned);
+      const isGhost = st.ring === 'deepseek' || st.ring === 'revolution';
+      lm.sprite.material.opacity = isGhost ? 0.52 + boost * 0.44 : 0.78 + boost * 0.22;
+      lm.sprite.scale.setScalar(lm.baseScale * (1 + boost * 0.14));
+      if (lm.kind === 'claude') {
+        lm.sprite.material.rotation = time * 0.1;
+      } else if (lm.kind === 'openai') {
+        lm.sprite.material.rotation = -time * 0.08;
+      }
+    }
 
-    const bp = beltPosition(time);
+    // ---- Qwen Asteroid Belt (7 icons + 260 streaming 3D asteroids)
     for (let i = 0; i < QWEN_COUNT; i++) {
-      const p = qwenPosition(i, time);
-      qwenIcons[i].position.set(p.x, p.y + 0.4, p.z);
-      if (i === 3) bodyPositions.set('qwen', p);
+      const qp = qwenPosition(i, time);
+      qwenSprites[i].position.set(qp.x, qp.y, qp.z);
+      qwenSprites[i].material.rotation = Math.sin(time * 0.35 + i) * 0.16;
+      if (i === 3) bodyPositions.set('qwen', qp);
     }
-    bodyPositions.set('asteroid', bp);
-    const asteroidLabel = labels.find((l) => l.id === 'asteroid');
-    if (asteroidLabel?.sprite) asteroidLabel.sprite.position.set(bp.x, bp.y, bp.z);
+    bodyPositions.set('asteroid', beltMidPosition(time));
 
-    // asteroid instanced field swirling around the belt anchor
-    const beltPhase = time * 0.06;
-    for (let i = 0; i < beltCount; i++) {
-      const d = beltData[i];
-      const a = d.u + beltPhase * d.speed;
-      const ry = Math.sin(a * 2 + d.phase) * 1.4 + d.v * 0.25;
-      // Spread the rock field along the whole belt arc instead of a tight clump:
-      // a long thin stream along the tangent at the belt anchor.
-      const ta = 1.0 + cycleAngle(time) - 0.02;
-      const tx = -Math.sin(ta);
-      const tz = Math.cos(ta) * ORBIT_Z;
-      const along = ((d.u % 1) - 0.5) * 1.25 + d.v * 0.05;
-      const across = (((d.u * 7) % 1) - 0.5) * 5.0 + d.v * 0.3;
+    for (let i = 0; i < rockCount; i++) {
+      const rd = rockData[i];
+      const u = ((rd.u0 + time * rd.speed) % 1.08) - 0.04;
+      const pt = beltCurvePoint(u);
+      const sway = Math.sin(time * 0.5 + rd.phase) * 0.7;
       dummy.position.set(
-        bp.x + tx * along + Math.cos(ta) * across,
-        bp.y + ry,
-        bp.z + tz * along + Math.sin(ta) * across * ORBIT_Z,
+        pt.x + pt.nx * (rd.across + sway),
+        1.2 + rd.yOff + Math.cos(time * 0.4 + rd.phase) * 0.45,
+        pt.z + pt.nz * (rd.across + sway),
       );
-      dummy.rotation.set(time * 0.25 * d.tx, time * 0.3 * d.ty, time * 0.2 * d.tz);
-      dummy.scale.setScalar(d.size * (0.8 + 0.2 * Math.sin(time * 0.8 + d.phase)));
+      dummy.rotation.set(time * rd.rx + rd.phase, time * rd.ry, time * rd.rz);
+      // Taper gently at the two ends of the belt so asteroids fade into space smoothly
+      const edgeFade = Math.min(1, Math.min((u + 0.04) * 9, (1.04 - u) * 9));
+      dummy.scale.set(rd.sx * edgeFade, rd.sy * edgeFade, rd.sz * edgeFade);
       dummy.updateMatrix();
-      beltInstanced.setMatrixAt(i, dummy.matrix);
+      rocks.setMatrixAt(i, dummy.matrix);
     }
-    beltInstanced.instanceMatrix.needsUpdate = true;
+    rocks.instanceMatrix.needsUpdate = true;
 
-    // satellite: tilted so the body, panels and dish read from above
-    const st = satellitePosition(time);
-    satellite.position.set(st.x, st.y, st.z);
+    // ---- Grok Observation Satellite (station-keeping + tracking dish + radar ping)
+    const satPos = satellitePosition(time);
+    satellite.position.set(satPos.x, satPos.y, satPos.z);
     satellite.rotation.set(
-      -0.62 + Math.sin(time * 0.2) * 0.05,
-      Math.sin(time * 0.11) * 0.3,
-      Math.sin(time * 0.3) * 0.07,
+      -0.38 + Math.sin(time * 0.25) * 0.06,
+      Math.sin(time * 0.17) * 0.18,
+      Math.sin(time * 0.32) * 0.05,
     );
-    bodyPositions.set('satellite', st);
-    const beacon = satellite.getObjectByName('beacon') as THREE.Mesh | undefined;
-    if (beacon) {
-      (beacon.material as THREE.MeshBasicMaterial).color.setHex(
-        Math.sin(time * 3.2) > 0.2 ? 0xff5a3c : 0x3a1a14,
-      );
+    bodyPositions.set('satellite', satPos);
+
+    // Point Grok's parabolic dish smoothly toward DeepSeek or Gemini (whichever is closer)
+    const dDs = Math.hypot(dsPos.x - satPos.x, dsPos.z - satPos.z);
+    const dGm = Math.hypot(gemPos.x - satPos.x, gemPos.z - satPos.z);
+    const trackTarget = dDs < dGm ? dsPos : gemPos;
+    dishPivot.lookAt(trackTarget.x, trackTarget.y, trackTarget.z);
+
+    // Expanding subtle radar pulse ring
+    const ping = (time * 0.45) % 1;
+    radarRing.scale.setScalar(0.5 + ping * 3.4);
+    radarRing.position.z = 1.1 + ping * 4.5;
+    radarRingMat.opacity = (1 - ping) * (1 - ping) * 0.45;
+
+    // Blinking crimson beacon
+    satBeaconMat.color.setHex(Math.sin(time * 3.6) > 0.15 ? 0xff5240 : 0x441612);
+
+    // -----------------------------------------------------------------------
+    // Place all 3D-anchored DOM captions, pin, and labels via GPU transforms
+    // -----------------------------------------------------------------------
+
+    // 1) Red "You are here" pin (sits cleanly on Rotation's top-right arc)
+    {
+      const pinPos =
+        pinStation !== null
+          ? {
+              x: STATIONS[pinStation].textPos.x,
+              y: 2.4,
+              z: STATIONS[pinStation].textPos.z - 8.5,
+            }
+          : YOU_ARE_HERE_POS;
+      const proj = project3D(pinPos, pose.homeDist);
+      const bob = motion.reduced ? 0 : Math.sin(time * 2.4) * 2.2;
+      pinEl.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${(proj.sy + bob).toFixed(1)}px, 0) translate(-16%, -75%) scale(${proj.scale.toFixed(3)})`;
+      pinEl.style.opacity = proj.onScreen ? '1' : '0';
     }
 
-    const focal = focalPx();
-    const iconK = (size: number) => size * 0.5 * focal;
-
-    spin(deepseek, 0.14, 0);
-    spin(gemini, 0.11, 0.2);
-    spin(claude, 0.12, 0.4);
-    spin(gpt, 0.18, 0.6);
-    qwenIcons.forEach((s, i) => spin(s, 0.09 + i * 0.01, i * 0.17));
-
-    tmpV.set(CENTER_X, 2.0, CENTER_Z).project(camera);
-    const cX = (tmpV.x * 0.5 + 0.5) * width;
-    const cY = (-tmpV.y * 0.5 + 0.5) * height;
-    const stageL = stage.x - stage.halfW;
-    const stageR = stage.x + stage.halfW;
-    const stageT = stage.y - stage.halfH;
-    const stageB = stage.y + stage.halfH;
-
-    if (!narrow && captions.length) {
-      // Font size follows the zoom, then the measured boxes match the new size.
-      const baseZoom = clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
+    // 2) Station captions (desktop: all 10 anchored in 3D space; narrow: bottom readout)
+    if (!narrow) {
       for (const c of captions) {
-        const base = c.el.dataset.body === 'gpt' || c.el.dataset.body === 'claude' ? 12 : 15;
-        const span = c.el.querySelector<HTMLElement>('.phase-text');
-        if (span) span.style.fontSize = `${(base * baseZoom).toFixed(2)}px`;
-      }
-    }
-    measureCaptions();
-
-    // Model-size tags beside the Qwen belt icons. Each tag sits on the
-    // outer side of the arc, just past its icon, so the row follows the
-    // belt like the labels in the source diagram.
-    const qwenFoot: Array<{ x: number; y: number; r: number }> = [];
-    const tagPlaced: Array<{ el: HTMLDivElement; x: number; y: number; show: boolean }> = [];
-    const tagInfo = qwenTags.map((t) => {
-      const p = t.world();
-      if (!narrow) {
-        // World offset along the orbit normal at this model's angle.
-        const ang = Math.atan2(p.z - CENTER_Z, p.x - CENTER_X);
-        const off = t.size * 0.5 + 4.2;
-        const wx = CENTER_X + Math.cos(ang) * Math.hypot(p.x - CENTER_X, (p.z - CENTER_Z) / ORBIT_Z);
-        const wz = CENTER_Z + Math.sin(ang) * Math.hypot(p.x - CENTER_X, (p.z - CENTER_Z) / ORBIT_Z) * ORBIT_Z;
-        tmpV.set(wx + Math.cos(ang) * off, p.y + 0.6, wz + Math.sin(ang) * off * ORBIT_Z).project(camera);
-      } else {
-        tmpV.set(p.x, p.y, p.z).project(camera);
-      }
-      const px = (tmpV.x * 0.5 + 0.5) * width;
-      const py = (-tmpV.y * 0.5 + 0.5) * height;
-      const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
-      const iconR = clampN((iconK(t.size) / Math.max(1, dCam)) * 0.92, 4, 80);
-      const ndcZ = tmpV.z;
-      return { px, py, iconR, ndcZ, show: ndcZ < 1 && ndcZ > -1 && px > -30 && px < width + 30 && py > -30 && py < height + 30 };
-    });
-    tagInfo.forEach((info) => {
-      qwenFoot.push({ x: info.px, y: info.py, r: info.iconR });
-    });
-    if (!narrow) {
-      // Desktop: each label sits on the outer side of the belt, just past
-      // its icon. Fan them out along the arc tangent (direction from the
-      // belt centre) and ease any pair that still touches apart. Both use
-      // only the current frame, so the labels never jump when the orbit
-      // nears an edge.
-      const placedTags: Array<{ el: HTMLDivElement; x: number; y: number; show: boolean }> = [];
-      const scratch: Array<{ i: number; x: number; y: number; hw: number; hh: number }> = [];
-      const tangent = (i: number) => {
-        const info = tagInfo[i];
-        let dx = info.px - cX;
-        let dy = info.py - cY;
-        const len = Math.hypot(dx, dy) || 1;
-        dx /= len;
-        dy /= len;
-        let tx = -dy;
-        let ty = dx;
-        if (tx < 0) {
-          tx = -tx;
-          ty = -ty;
-        }
-        return { dx, dy, tx, ty };
-      };
-      tagInfo.forEach((info, i) => {
-        const t = qwenTags[i];
-        const { tx, ty } = tangent(i);
-        const hw = t.w / 2;
-        const hh = 8;
-        let x = clampN(info.px, stageL + hw + 2, stageR - hw - 2);
-        let y = clampN(info.py, stageT + hh + 2, stageB - hh - 2);
-        // First pass: keep clear of the other icons around the belt.
-        for (let iter = 0; iter < 3; iter++) {
-          let moved = false;
-          qwenFoot.forEach((q, j) => {
-            if (j === i) return;
-            const ox = hw + q.r + 4 - Math.abs(x - q.x);
-            const oy = hh + q.r + 4 - Math.abs(y - q.y);
-            if (ox > 0 && oy > 0) {
-              const push = Math.min(ox, oy) + 0.6;
-              x += tx * push * (tx >= 0 ? 1 : 1) * 0.8;
-              y += ty * push * 0.8;
-              moved = true;
-            }
-          });
-          x = clampN(x, stageL + hw + 2, stageR - hw - 2);
-          y = clampN(y, stageT + hh + 2, stageB - hh - 2);
-          if (!moved) break;
-        }
-        scratch.push({ i, x, y, hw, hh });
-      });
-      for (let iter = 0; iter < 14; iter++) {
-        for (let a = 0; a < scratch.length; a++) {
-          for (let b = a + 1; b < scratch.length; b++) {
-            const A = scratch[a];
-            const B = scratch[b];
-            const ox = A.hw + B.hw + 5 - Math.abs(A.x - B.x);
-            const oy = A.hh + B.hh + 3 - Math.abs(A.y - B.y);
-            if (ox <= 0 || oy <= 0) continue;
-            const ta = tangent(A.i);
-            const tb = tangent(B.i);
-            const push = Math.min(ox, oy) / 2 + 0.5;
-            // Push each away along its own arc tangent, away from the other.
-            const dirA = (A.x - B.x) * ta.tx + (A.y - B.y) * ta.ty >= 0 ? 1 : -1;
-            const dirB = (B.x - A.x) * tb.tx + (B.y - A.y) * tb.ty >= 0 ? 1 : -1;
-            A.x += ta.tx * push * dirA;
-            A.y += ta.ty * push * dirA;
-            B.x += tb.tx * push * dirB;
-            B.y += tb.ty * push * dirB;
-            // If the tangents are too parallel to separate them, step apart
-            // on the vertical axis instead.
-            if (iter > 5) {
-              const stillX = A.hw + B.hw + 5 - Math.abs(A.x - B.x);
-              const stillY = A.hh + B.hh + 3 - Math.abs(A.y - B.y);
-              if (stillX > 0 && stillY > 0) {
-                const dy = (stillY / 2 + 0.4) * (A.y <= B.y ? -1 : 1);
-                A.y += dy;
-                B.y -= dy;
-              }
-            }
-          }
-          for (const A of scratch) {
-            A.x = clampN(A.x, stageL + A.hw + 2, stageR - A.hw - 2);
-            A.y = clampN(A.y, stageT + A.hh + 2, stageB - A.hh - 2);
-          }
-        }
-      }
-      for (const A of scratch) {
-        const info = tagInfo[A.i];
-        placedTags.push({ el: qwenTags[A.i].el, x: A.x, y: A.y, show: info.show });
-      }
-      tagPlaced.push(...placedTags);
-    } else {
-      tagInfo.forEach((info, i) => {
-        const t = qwenTags[i];
-        let dx = info.px - cX;
-        let dy = info.py - cY;
-        const len = Math.hypot(dx, dy);
-        if (len < 2) {
-          dx = 0;
-          dy = -1;
-        } else {
-          dx /= len;
-          dy /= len;
-        }
-        const off = info.iconR + 11;
-        const tx = clampN(info.px + dx * off, stageL + t.w / 2 + 2, stageR - t.w / 2 - 2);
-        const ty = clampN(info.py + dy * off, stageT + 8 + 2, stageB - 8 - 2);
-        tagPlaced.push({ el: t.el, x: tx, y: ty, show: info.show });
-      });
-    }
-
-    // Body names. Desktop: fixed offsets from each body so nothing jumps:
-    // tangential beside the icon (opposite the caption for GPT/Claude), or
-    // radially outward for the Qwen belt. Narrow: radial with collision nudge.
-    // Labels and size tags follow the same zoom factor as captions.
-    for (const l of labels) {
-      l.el.style.fontSize = narrow ? '' : `${(10.5 * textScale).toFixed(2)}px`;
-    }
-    for (const t of qwenTags) {
-      t.el.style.fontSize = narrow ? '' : `${(10.5 * textScale).toFixed(2)}px`;
-    }
-    measureLabels();
-    for (const t of qwenTags) {
-      const w = t.el.offsetWidth;
-      if (w > 0) t.w = w + 4;
-    }
-
-    const gap = narrow ? 9 : 18;
-    const placed: Array<{
-      l: LabelEntry;
-      x: number;
-      y: number;
-      hw: number;
-      hh: number;
-      show: boolean;
-    }> = [];
-    for (const l of labels) {
-      const sp = l.sprite;
-      const p = sp ? sp.position : l.world();
-      tmpV.set(p.x, p.y, p.z).project(camera);
-      const ndcZ = tmpV.z;
-      const rawX = (tmpV.x * 0.5 + 0.5) * width;
-      const rawY = (-tmpV.y * 0.5 + 0.5) * height;
-      const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
-      const sizeW =
-        l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
-      const iconR = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
-      let dx = rawX - cX;
-      let dy = rawY - cY;
-      const len = Math.hypot(dx, dy);
-      if (len < 2) {
-        dx = 0;
-        dy = -1;
-      } else {
-        dx /= len;
-        dy /= len;
-      }
-      const hw = Math.min(l.width || 80, 200) * 0.5;
-      const hh = 9;
-      let ux = dx;
-      let uy = dy;
-      if (!narrow) {
-        if (l.id === 'asteroid') {
-          // Belt name sits on the inner side of the arc so the size tags
-          // keep the outer side to themselves.
-          ux = -dx;
-          uy = -dy;
-        } else if (l.id === 'gemini') {
-          // Gemini's name sits on the side away from the GPT caption.
-          ux = dy;
-          uy = -dx;
-        } else {
-          ux = -dy;
-          uy = dx;
-        }
-      }
-      const support = hw * Math.abs(ux) + hh * Math.abs(uy);
-      const reach = iconR + gap + support + (l.id === 'asteroid' ? 22 : 0);
-      const lx = clampN(rawX + ux * reach, stageL + hw + 2, stageR - hw - 2);
-      const ly = clampN(rawY + uy * reach, stageT + hh + 2, stageB - hh - 2);
-      const onScreen =
-        ndcZ < 1 && ndcZ > -1 && rawX > 0 && rawX < width && rawY > 0 && rawY < height;
-      const hidden =
-        !onScreen || Math.hypot(lx - cX, ly - cY) < Math.max(30, iconR + 12);
-      placed.push({ l, x: lx, y: ly, hw, hh, show: !hidden });
-    }
-
-    // Station captions (desktop): all eight are on screen at once, each one
-    // attached to the body its station talks about and orbiting with it.
-    // Captions for the same body fan out around it, then every box is pushed
-    // clear of icons, other captions and the stage edges.
-    const capPlaced: Array<{
-      c: (typeof captions)[number];
-      left: number;
-      top: number;
-      align: string;
-      visible: boolean;
-    }> = [];
-    if (!narrow) {
-      const bodyObs: Array<{ id: BodyId; x: number; y: number; r: number }> = [];
-      for (const l of labels) {
-        const sp = l.sprite;
-        const p = sp ? sp.position : l.world();
-        tmpV.set(p.x, p.y, p.z).project(camera);
-        if (tmpV.z > 1 || tmpV.z < -1) continue;
-        const bx = (tmpV.x * 0.5 + 0.5) * width;
-        const by = (-tmpV.y * 0.5 + 0.5) * height;
-        const dCam = camera.position.distanceTo(tmpW.set(p.x, p.y, p.z));
-        const sizeW =
-          l.id === 'satellite' ? l.size : ((sp as THREE.Sprite | undefined)?.scale?.x ?? l.size);
-        const r = clampN((iconK(sizeW) / Math.max(1, dCam)) * 0.92, 5, 110);
-        bodyObs.push({ id: l.id, x: bx, y: by, r: l.id === 'asteroid' ? Math.max(r, 46) : r });
-      }
-      const groups = new Map<BodyId, number[]>();
-      captions.forEach((c) => {
-        const b = PHASE_BODY[c.i] ?? 'gpt';
-        const arr = groups.get(b) ?? [];
-        arr.push(c.i);
-        groups.set(b, arr);
-      });
-      const capPos = new Map<number, { left: number; top: number }>();
-      const groupList = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
-      for (const [bodyId, idxs] of groupList) {
-        const own = bodyObs.find((o) => o.id === bodyId);
-        if (!own) continue;
-        let dx = own.x - cX;
-        let dy = own.y - cY;
-        const len = Math.hypot(dx, dy);
-        if (len < 2) {
-          dx = 0;
-          dy = -1;
-        } else {
-          dx /= len;
-          dy /= len;
-        }
-        if (idxs.length === 1) {
-          const c = captions[idxs[0]];
-          // Single-caption bodies put their line radially outward, like the
-          // text sitting next to the planet in the source diagram.
-          const ux = dx;
-          const uy = dy;
-          const support = (c.w / 2) * Math.abs(ux) + (c.h / 2) * Math.abs(uy);
-          const off = own.r + 12 + support;
-          let left = clampN(own.x + ux * off - c.w / 2, 8, Math.max(8, width - c.w - 8));
-          let top = clampN(own.y + uy * off - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
-          // A planet that passes near the long Qwen belt can have its caption
-          // pushed over a belt icon or a size tag. Slide it around its own
-          // planet along a few fallback directions until it is clear.
-          const hitsBelt = (l: number, t: number) => {
-            const bx = l + c.w / 2;
-            const by = t + c.h / 2;
-            const pad = 6;
-            for (const q of qwenFoot) {
-              if (Math.abs(bx - q.x) < c.w / 2 + q.r + pad && Math.abs(by - q.y) < c.h / 2 + q.r + pad)
-                return true;
-            }
-            for (const q of tagPlaced) {
-              const tw = q.el.offsetWidth / 2;
-              const th = q.el.offsetHeight / 2;
-              if (Math.abs(bx - q.x) < c.w / 2 + tw + pad && Math.abs(by - q.y) < c.h / 2 + th + pad)
-                return true;
-            }
-            for (const q of placed) {
-              if (q.show && q.l.id === 'asteroid') {
-                if (Math.abs(bx - q.x) < c.w / 2 + Math.max(q.hw, 70) + pad && Math.abs(by - q.y) < c.h / 2 + q.hh + pad)
-                  return true;
-              }
-            }
-            for (const [oi, op] of capPos) {
-              if (oi === c.i) continue;
-              const oc = captions[oi];
-              if (
-                Math.abs(bx - (op.left + oc.w / 2)) < c.w / 2 + oc.w / 2 + 6 &&
-                Math.abs(by - (op.top + oc.h / 2)) < c.h / 2 + oc.h / 2 + 5
-              )
-                return true;
-            }
-            // Never park a caption on top of its own planet's name.
-            for (const p of placed) {
-              if (!p.show) continue;
-              if (
-                Math.abs(bx - p.x) < c.w / 2 + p.hw + 5 &&
-                Math.abs(by - p.y) < c.h / 2 + p.hh + 4
-              )
-                return true;
-            }
-            return false;
-          };
-          if (hitsBelt(left, top)) {
-            const base = Math.atan2(uy, ux);
-            const dirs = [0.4, -0.4, 0.8, -0.8, 1.15, -1.15, 1.5, -1.5, 1.9, -1.9, 2.4, -2.4, 2.9, -2.9, Math.PI];
-            let found = false;
-            for (const extra of [0, 0.5, 1, 1.5]) {
-              for (const d of dirs) {
-                const a = base + d;
-                const sx = Math.cos(a);
-                const sy = Math.sin(a);
-                const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
-                const o2 = own.r + 12 + extra * (own.r + sup) + sup;
-                const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
-                const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
-                if (!hitsBelt(nl, nt)) {
-                  left = nl;
-                  top = nt;
-                  found = true;
-                  break;
-                }
-              }
-              if (found) break;
-            }
-          }
-          if (bodyId === 'asteroid' && hitsBelt(left, top)) {
-            // The belt name has no room to slide around; tuck it inward to
-            // the clean side of the arc if a size tag drifts into it.
-            const base = Math.atan2(uy, ux);
-            let found = false;
-            for (const extra of [0, 0.6, 1.2, 1.8]) {
-              for (const d of [0.5, -0.5, 1, -1, 1.5, -1.5, 2.1, -2.1, Math.PI]) {
-                const a = base + d;
-                const sx = Math.cos(a);
-                const sy = Math.sin(a);
-                const sup = (c.w / 2) * Math.abs(sx) + (c.h / 2) * Math.abs(sy);
-                const o2 = own.r + 12 + extra * (own.r + sup) + sup;
-                const nl = clampN(own.x + sx * o2 - c.w / 2, 8, Math.max(8, width - c.w - 8));
-                const nt = clampN(own.y + sy * o2 - c.h / 2, stageT, Math.max(stageT, stageB - c.h));
-                if (!hitsBelt(nl, nt)) {
-                  left = nl;
-                  top = nt;
-                  found = true;
-                  break;
-                }
-              }
-              if (found) break;
-            }
-          }
-          capPos.set(c.i, { left, top });
-        } else {
-          // Shared bodies (Gemini x4, DeepSeek x2) get a tidy grid placed
-          // outward from the icon: 2x2 for Gemini, a 2-row stack for DeepSeek.
-          const cols = idxs.length >= 4 ? 2 : 1;
-          const rows = Math.ceil(idxs.length / cols);
-          // Cells must cover the widest line plus a real gap between columns
-          // and rows, otherwise a tall wrapped caption can spill into the next
-          // column of the grid.
-          const cellW = Math.max(...idxs.map((i) => captions[i].w)) + 20;
-          const cellH = Math.max(...idxs.map((i) => captions[i].h)) + 14;
-          const halfW = (cols * cellW) / 2;
-          const halfH = (rows * cellH) / 2;
-          const support = halfW * Math.abs(dx) + halfH * Math.abs(dy);
-          const off = own.r + 16 + support;
-          // Clamp the whole grid, not each caption, so rows and columns stay
-          // rigid and can never collapse onto each other near a stage edge.
-          const gcx = clampN(
-            own.x + dx * off,
-            8 + halfW,
-            Math.max(8 + halfW, width - 8 - halfW),
-          );
-          let gcy = clampN(
-            own.y + dy * off,
-            stageT + halfH,
-            Math.max(stageT + halfH, stageB - halfH),
-          );
-          // The grid must also stay clear of the body names (Gemini's own
-          // name and neighbours) when zoomed in and the text grows. Slide the
-          // whole grid vertically to the nearest clear lane; its rows stay rigid.
-          const gridBox = (cy: number) => {
-            const bx = gcx;
-            const by = cy;
-            const l = bx - halfW;
-            const r = bx + halfW;
-            const t = by - halfH;
-            const b = by + halfH;
-            const hitAny = (x: number, y: number, hw: number, hh: number) =>
-              l < x + hw + 4 && r > x - hw - 4 && t < y + hh + 4 && b > y - hh - 4;
-            for (const p of placed) {
-              if (p.show && hitAny(p.x, p.y, p.hw, p.hh)) return true;
-            }
-            for (const q of qwenFoot) {
-              // The belt's own icons (this grid belongs to Gemini or
-              // DeepSeek) should not sit under the grid either.
-              if (hitAny(q.x, q.y, q.r, q.r)) return true;
-            }
-            for (const q of tagPlaced) {
-              if (hitAny(q.x, q.y, q.el.offsetWidth / 2, q.el.offsetHeight / 2)) return true;
-            }
-            for (const [oi, op] of capPos) {
-              const oc = captions[oi];
-              if (
-                l < op.left + oc.w + 6 &&
-                r + 6 > op.left &&
-                t < op.top + oc.h + 5 &&
-                b + 5 > op.top
-              )
-                return true;
-            }
-            return false;
-          };
-          if (gridBox(gcy)) {
-            const lo = stageT + halfH + 2;
-            const hi = Math.max(lo, stageB - halfH - 2);
-            const step = 6;
-            let best: number | null = null;
-            for (let d = step; d <= hi - lo; d += step) {
-              if (gcy - d >= lo && !gridBox(gcy - d)) {
-                best = gcy - d;
-                break;
-              }
-              if (gcy + d <= hi && !gridBox(gcy + d)) {
-                best = gcy + d;
-                break;
-              }
-            }
-            if (best !== null) gcy = best;
-          }
-          // Lay the grid out, then verify no two cells overlap (wrapped captions
-          // can be taller or wider than the measured cell). Grow the cell
-          // spacing until every pair is clear.
-          let cw = cellW;
-          let ch = cellH;
-          let hw2 = halfW;
-          let hh2 = halfH;
-          let cx2 = gcx;
-          let cy2 = gcy;
-          for (let attempt = 0; attempt < 4; attempt++) {
-            let clash = false;
-            const boxes: Array<[number, number, number, number]> = [];
-            for (let k = 0; k < idxs.length; k++) {
-              const c = captions[idxs[k]];
-              const col = k % cols;
-              const row = Math.floor(k / cols);
-              const left = cx2 + (col - (cols - 1) / 2) * cw - c.w / 2;
-              const top = cy2 + (row - (rows - 1) / 2) * ch - c.h / 2;
-              boxes.push([left, top, left + c.w, top + c.h]);
-            }
-            for (let a = 0; a < boxes.length && !clash; a++) {
-              for (let b = a + 1; b < boxes.length; b++) {
-                const A = boxes[a];
-                const B = boxes[b];
-                if (A[0] < B[2] + 4 && A[2] + 4 > B[0] && A[1] < B[3] + 4 && A[3] + 4 > B[1]) {
-                  clash = true;
-                  break;
-                }
-              }
-            }
-            if (!clash) break;
-            cw += 8;
-            ch += 8;
-            hw2 = (cols * cw) / 2;
-            hh2 = (rows * ch) / 2;
-            cx2 = clampN(own.x + dx * (own.r + 16 + hw2 * Math.abs(dx) + hh2 * Math.abs(dy)), 8 + hw2, Math.max(8 + hw2, width - 8 - hw2));
-            cy2 = clampN(own.y + dy * (own.r + 16 + hw2 * Math.abs(dx) + hh2 * Math.abs(dy)), stageT + hh2, Math.max(stageT + hh2, stageB - hh2));
-          }
-          idxs.forEach((ci, k) => {
-            const c = captions[ci];
-            const col = k % cols;
-            const row = Math.floor(k / cols);
-            const left = cx2 + (col - (cols - 1) / 2) * cw - c.w / 2;
-            const top = cy2 + (row - (rows - 1) / 2) * ch - c.h / 2;
-            capPos.set(ci, { left, top });
-          });
-        }
-      }
-      // Zoom-driven scale: captions shrink when zoomed out and grow when
-      // zoomed in. Their measured boxes (c.w, c.h) already include this because
-      // the font size is set from the same zoom value before placement.
-      for (const c of captions) {
-        const pos = capPos.get(c.i) ?? { left: width / 2 - c.w / 2, top: height / 2 - c.h / 2 };
-        capPlaced.push({ c, left: pos.left, top: pos.top, align: 'center', visible: true });
-        if (c.el.dataset.align !== 'center') c.el.dataset.align = 'center';
-        c.el.style.transform = `translate3d(${pos.left.toFixed(1)}px, ${pos.top.toFixed(1)}px, 0)`;
-        c.el.style.opacity = '1';
-        c.el.style.pointerEvents = '';
+        const proj = project3D(c.st.textPos, pose.homeDist);
+        const prox = stationProximity(c.st, time);
+        const pinned = pinStation === c.i;
+        c.el.classList.toggle('is-lit', prox > 0.48 || pinned);
+        c.el.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`;
+        c.el.style.opacity = proj.onScreen ? '1' : '0';
       }
     }
 
-    if (narrow) {
-      const fixed: Array<{ x: number; y: number; hw: number; hh: number }> = [];
-      if (captionBand.visible) {
-        fixed.push({
-          x: (captionBand.left + captionBand.right) / 2,
-          y: (captionBand.top + captionBand.bottom) / 2,
-          hw: (captionBand.right - captionBand.left) / 2 + 6,
-          hh: (captionBand.bottom - captionBand.top) / 2 + 6,
-        });
-      }
-      for (let pass = 0; pass < 5; pass++) {
-        for (let i = 0; i < placed.length; i++) {
-          const a = placed[i];
-          if (!a.show) continue;
-          for (const b of fixed) {
-            const ox = a.hw + b.hw - Math.abs(a.x - b.x);
-            const oy = a.hh + b.hh - Math.abs(a.y - b.y);
-            if (ox <= 0 || oy <= 0) continue;
-            a.y = clampN(
-              a.y + (a.y <= b.y ? -(oy + 0.5) : oy + 0.5),
-              stageT + a.hh + 2,
-              stageB - a.hh - 2,
-            );
-          }
-          for (let j = i + 1; j < placed.length; j++) {
-            const b = placed[j];
-            if (!b.show) continue;
-            const ox = a.hw + b.hw + 8 - Math.abs(a.x - b.x);
-            const oy = a.hh + b.hh + 4 - Math.abs(a.y - b.y);
-            if (ox <= 0 || oy <= 0) continue;
-            const push = oy / 2 + 0.5;
-            if (a.y <= b.y) {
-              a.y -= push;
-              b.y += push;
-            } else {
-              a.y += push;
-              b.y -= push;
-            }
-            a.y = clampN(a.y, stageT + a.hh + 2, stageB - a.hh - 2);
-            b.y = clampN(b.y, stageT + b.hh + 2, stageB - b.hh - 2);
-          }
-        }
-      }
-      const hitsFixed = (p: (typeof placed)[number]) =>
-        fixed.some(
-          (b) => p.hw + b.hw - Math.abs(p.x - b.x) > 1 && p.hh + b.hh - Math.abs(p.y - b.y) > 1,
-        );
-      for (const p of placed) {
-        p.show = p.show && !hitsFixed(p);
-        p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        p.l.el.style.opacity = p.show ? '1' : '0';
-      }
-      // Keep the belt tags out of the way of the stacked labels on narrow screens.
-      for (const t of tagPlaced) {
-        const tw = t.el.offsetWidth / 2;
-        const th = t.el.offsetHeight / 2;
-        for (const p of placed) {
-          if (!p.show) continue;
-          const ox = tw + p.hw + 5 - Math.abs(t.x - p.x);
-          const oy = th + p.hh + 4 - Math.abs(t.y - p.y);
-          if (ox > 0 && oy > 0) {
-            t.y += t.y <= p.y ? -(oy + 0.5) : oy + 0.5;
-          }
-        }
-        t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
-      }
-    } else {
-      for (const p of placed) {
-        p.l.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        p.l.el.style.opacity = p.show ? '1' : '0';
-      }
-      // The belt name sits in the busy middle of the diagram. If it would
-      // land on top of a caption (possible at the closest zoom on a 1280
-      // screen), slide it out of the caption's box along y.
-      const beltLabel = placed.find((p) => p.l.id === 'asteroid');
-      if (beltLabel && beltLabel.show) {
-        const labelHitsCaption = (bx: number, by: number) => {
-          for (const pc of capPlaced) {
-            if (!pc.visible) continue;
-            const cx = pc.left + pc.c.w / 2;
-            const cy = pc.top + pc.c.h / 2;
-            if (
-              Math.abs(bx - cx) < beltLabel.hw + pc.c.w / 2 + 6 &&
-              Math.abs(by - cy) < beltLabel.hh + pc.c.h / 2 + 5
-            )
-              return true;
-          }
-          return false;
-        };
-        if (labelHitsCaption(beltLabel.x, beltLabel.y)) {
-          let guard = 0;
-          while (labelHitsCaption(beltLabel.x, beltLabel.y) && guard < 12) {
-            beltLabel.y += beltLabel.hh + 8;
-            beltLabel.y = clampN(beltLabel.y, stageT + beltLabel.hh + 2, stageB - beltLabel.hh - 2);
-            if (labelHitsCaption(beltLabel.x, beltLabel.y)) {
-              beltLabel.y -= 2 * (beltLabel.hh + 8);
-              beltLabel.y = clampN(beltLabel.y, stageT + beltLabel.hh + 2, stageB - beltLabel.hh - 2);
-            }
-            guard++;
-          }
-          beltLabel.l.el.style.transform = `translate3d(${beltLabel.x.toFixed(1)}px, ${beltLabel.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        }
-      }
-      // Keep the Qwen size tags clear of every label, including the other
-      // body names. Each tag only moves a few pixels at most; if it would
-      // have to travel far, hide it for that frame rather than let it sit
-      // on top of a name.
-      for (const t of tagPlaced) {
-        const tw = t.el.offsetWidth / 2;
-        const th = t.el.offsetHeight / 2;
-        const startX = t.x;
-        const startY = t.y;
-        const hitsLabel = (x: number, y: number) => {
-          for (const p of placed) {
-            if (!p.show) continue;
-            if (
-              Math.abs(x - p.x) < tw + p.hw + 5 &&
-              Math.abs(y - p.y) < th + p.hh + 4
-            )
-              return true;
-          }
-          return false;
-        };
-        // First try small nudges; if the tag would have to move far (or
-        // runs into another name), hide it for the frame instead of sitting
-        // on top of a label.
-        for (let pass = 0; pass < 4; pass++) {
-          for (const p of placed) {
-            if (!p.show) continue;
-            const ox = tw + p.hw + 5 - Math.abs(t.x - p.x);
-            const oy = th + p.hh + 4 - Math.abs(t.y - p.y);
-            if (ox <= 0 || oy <= 0) continue;
-            if (oy <= ox) {
-              t.y += t.y <= p.y ? -oy : oy;
-            } else {
-              t.x += t.x <= p.x ? -ox : ox;
-            }
-          }
-        }
-        t.x = clampN(t.x, stageL + tw + 2, stageR - tw - 2);
-        t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
-        // Safety net: if a tag is still parked on a label box, slide it the
-        // shortest way out (vertical when possible); it should be rare.
-        if (hitsLabel(t.x, t.y)) {
-          let guard = 0;
-          while (hitsLabel(t.x, t.y) && guard < 10) {
-            t.y += th + 6;
-            t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
-            if (hitsLabel(t.x, t.y)) {
-              t.y -= 2 * (th + 6);
-              t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
-            }
-            guard++;
-          }
-        }
-        void startX;
-        void startY;
-      }
-    }
-    if (!narrow) {
-      // Final tag-vs-tag pass: keep the seven size labels from touching
-      // when the arc is tight.
-      for (let pass = 0; pass < 6; pass++) {
-        for (let a = 0; a < tagPlaced.length; a++) {
-          for (let b = a + 1; b < tagPlaced.length; b++) {
-            const A = tagPlaced[a];
-            const B = tagPlaced[b];
-            if (!A.show || !B.show) continue;
-            const aw = A.el.offsetWidth / 2;
-            const ah = A.el.offsetHeight / 2;
-            const bw = B.el.offsetWidth / 2;
-            const bh = B.el.offsetHeight / 2;
-            const ox = aw + bw + 5 - Math.abs(A.x - B.x);
-            const oy = ah + bh + 4 - Math.abs(A.y - B.y);
-            if (ox <= 0 || oy <= 0) continue;
-            if (oy <= ox) {
-              const d = oy / 2 + 0.5;
-              if (A.y <= B.y) {
-                A.y -= d;
-                B.y += d;
-              } else {
-                A.y += d;
-                B.y -= d;
-              }
-            } else {
-              const d = ox / 2 + 0.5;
-              if (A.x <= B.x) {
-                A.x -= d;
-                B.x += d;
-              } else {
-                A.x += d;
-                B.x -= d;
-              }
-            }
-          }
-        }
-        for (const t of tagPlaced) {
-          const tw = t.el.offsetWidth / 2;
-          const th = t.el.offsetHeight / 2;
-          t.x = clampN(t.x, stageL + tw + 2, stageR - tw - 2);
-          t.y = clampN(t.y, stageT + th + 2, stageB - th - 2);
-        }
-      }
-    }
-    for (const t of tagPlaced) {
-      t.el.style.transform = `translate3d(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      t.el.style.opacity = t.show ? '1' : '0';
+    // 3) Diagram plates, Grok callout, Qwen Asteroid Belt, and 7 Qwen weight tags
+    for (const wl of worldLabels) {
+      const proj = project3D(wl.world(), pose.homeDist);
+      const s = proj.scale * (wl.baseScale ?? 1);
+      // Slight tilt for "Revolution" along the upper-left arc (matches meme!)
+      const rot = wl.id === 'plate-revolution' && Math.abs(motion.yaw) < 0.45 ? ' rotate(-33deg)' : '';
+      wl.el.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${s.toFixed(3)})${rot}`;
+      wl.el.style.opacity = proj.onScreen ? '1' : '0';
     }
 
-    // Playhead mark rides the outer revolution ring, or glides to the station
-    // the user pinned. It is a plain dot, so it never competes with a caption.
-    if (pinEl) {
-      const stations = PHASES.length;
-      const tA = ((activeIdx + 0.5) / stations) * Math.PI * 2;
-      // shortest-arc ease so the pin never unwinds the long way
-      const dA = ((tA - pinAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      pinAngle = motion.reduced || Math.abs(dA) < 0.002 ? tA : pinAngle + dA * 0.14;
-      const pinR = OUTER_RADIUS + 1.2;
-      tmpV.set(
-        CENTER_X + Math.cos(pinAngle) * pinR,
-        2.6,
-        CENTER_Z + Math.sin(pinAngle) * pinR * ORBIT_Z,
-      ).project(camera);
-      const px = (tmpV.x * 0.5 + 0.5) * width;
-      const py = (-tmpV.y * 0.5 + 0.5) * height;
-      const showPin = tmpV.z < 1 && px > 30 && px < width - 30 && py > 24 && py < height - 24;
-      pinEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      pinEl.style.opacity = showPin ? '1' : '0';
-    }
-    // REVOLUTION sits outside the outer ring; ROTATION sits left of the core.
-    // Both are decorative and step aside whenever a caption or body name sits
-    // on top of them.
-    for (const plate of plates) {
-      const a = plate.a + (plate.follow ? (time / ORBIT_PERIOD) * Math.PI * 2 : 0);
-      tmpV.set(
-        CENTER_X + Math.cos(a) * plate.r,
-        2.4,
-        CENTER_Z + Math.sin(a) * plate.r * ORBIT_Z,
-      ).project(camera);
-      const px = (tmpV.x * 0.5 + 0.5) * width;
-      const py = (-tmpV.y * 0.5 + 0.5) * height;
-      let vis =
-        tmpV.z < 1 && px > 14 && px < width - 14 && py > stageT && py < stageB;
-      if (vis) {
-        const pw = (plate.el.offsetWidth || 70) / 2 + 4;
-        const ph = (plate.el.offsetHeight || 12) / 2 + 4;
-        const hit = (x: number, y: number, hw: number, hh: number) =>
-          Math.abs(px - x) < pw + hw && Math.abs(py - y) < ph + hh;
-        if (narrow) {
-          if (
-            captionBand.visible &&
-            hit(
-              (captionBand.left + captionBand.right) / 2,
-              (captionBand.top + captionBand.bottom) / 2,
-              (captionBand.right - captionBand.left) / 2,
-              (captionBand.bottom - captionBand.top) / 2,
-            )
-          )
-            vis = false;
-        } else {
-          for (const pc of capPlaced) {
-            if (pc.visible && hit(pc.left + pc.c.w / 2, pc.top + pc.c.h / 2, pc.c.w / 2, pc.c.h / 2)) {
-              vis = false;
-              break;
-            }
-          }
-        }
-        if (vis) {
-          for (const p of placed) {
-            if (p.show && hit(p.x, p.y, p.hw, p.hh)) {
-              vis = false;
-              break;
-            }
-          }
-        }
-      }
-      plate.el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      plate.el.style.opacity = vis ? '1' : '0';
-    }
+    // Keep unused references clean
+    void gptAngle;
+    void claudeAngle;
+    void geminiAngle;
+    void DEEPSEEK_PERIOD;
 
     renderer.render(scene, camera);
 
-    // Hover pick every frame: projection of ~7 bodies is cheap, and moving
-    // bodies must stay hoverable while the pointer rests on them.
+    // Hover pick every frame
     if (!motion.dragging && motion.pointerX >= 0 && motion.pointerY >= 0) {
       const id = pick(motion.pointerX, motion.pointerY);
       if (id !== hoveredId) {
@@ -2060,7 +1538,6 @@ export function createScene(
     }
   };
   const onClick = (ev: PointerEvent) => {
-    // A drag that started on a body must never pin its phase.
     if (motion.dragging || motion.dragMoved > 5) return;
     const id = pick(ev.clientX, ev.clientY);
     hooks.onSelect(id);
@@ -2079,7 +1556,6 @@ export function createScene(
     dispose() {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
-      uiObserver?.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('click', onClick);
@@ -2100,14 +1576,14 @@ export function createScene(
     },
     ringBounds: () => {
       const rect = canvas.getBoundingClientRect();
-      const R = OUTER_RADIUS + 6;
       let left = Infinity;
       let right = -Infinity;
       let top = Infinity;
       let bottom = -Infinity;
       for (let i = 0; i < 72; i++) {
-        const a = (i / 72) * Math.PI * 2;
-        tmpW.set(CENTER_X + Math.cos(a) * R, 2.4, CENTER_Z + Math.sin(a) * R * ORBIT_Z).project(camera);
+        const a = (i / 72) * TAU;
+        const p = deepseekPoint(a, 1.4);
+        tmpW.set(p.x, p.y, p.z).project(camera);
         if (tmpW.z > 1 || tmpW.z < -1) return null;
         const x = rect.left + (tmpW.x * 0.5 + 0.5) * rect.width;
         const y = rect.top + (-tmpW.y * 0.5 + 0.5) * rect.height;
@@ -2133,12 +1609,10 @@ export function createScene(
     },
     setStation: (index: number | null) => {
       pinStation = index;
-      // Reflect the choice immediately; the pin itself eases there on the
-      // following frames.
-      applyCaption(index ?? phaseIndex(time));
+      applyActiveStation(index ?? phaseIndex(time));
     },
     qwenTagRects: () =>
-      qwenTags.map((t) => {
+      qwenTagEntries.map((t) => {
         const b = t.el.getBoundingClientRect();
         return {
           label: t.el.textContent?.trim() ?? '',
@@ -2165,7 +1639,7 @@ export function createScene(
           const cs = getComputedStyle(c.el);
           return {
             index: c.i,
-            text: c.text,
+            text: c.st.title,
             active: c.el.classList.contains('is-active'),
             visible: cs.display !== 'none' && parseFloat(c.el.style.opacity || '1') > 0.5,
             left: b.left,

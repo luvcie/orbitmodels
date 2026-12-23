@@ -52,7 +52,7 @@ function setHoverState(id: BodyId | null) {
 }
 
 // ------------------------------------------------------------ stations
-/** Hold a station for 8 s, then hand control back to the clock. */
+/** Pin a clicked station for 8 seconds, then return control to the orbits. */
 function pinPhase(index: number) {
   frozenPhase = true;
   window.clearTimeout(railLock);
@@ -76,16 +76,22 @@ const scene = createScene(canvas, motion, {
     setHoverState(id);
     const phaseFor: Partial<Record<BodyId, number>> = {
       gpt: 0,
-      gemini: 1,
-      claude: 4,
-      deepseek: 6,
+      claude: 2,
+      gemini: 4,
+      deepseek: 8,
     };
     const idx = phaseFor[id];
-    if (idx !== undefined) pinPhase(idx);
+    if (idx !== undefined) {
+      sound.chime(idx);
+      pinPhase(idx);
+    } else {
+      sound.chime(3);
+    }
   },
   onStation(index) {
     void sound.start();
     syncSoundUi();
+    sound.chime(index);
     pinPhase(index);
   },
 });
@@ -102,10 +108,8 @@ window.addEventListener(
   { passive: true },
 );
 
-// ------------------------------------------------------------ phase playhead
+// ------------------------------------------------------------ phase tracking
 function tickPhase() {
-  // The captions follow the scene clock: they stop with Pause and slow under
-  // reduced motion, staying in step with the orbit.
   const pinned = frozenPhase && lastPhase >= 0 ? lastPhase : null;
   const idx = pinned ?? phaseIndex(scene.time());
   if (idx !== lastPhase || pinned !== pinnedNow) {
@@ -135,8 +139,6 @@ function togglePause() {
 }
 pauseBtn.addEventListener('click', togglePause);
 
-// Browsers only allow audio after a real gesture; start on the first primary
-// click or key press, and retry on later gestures until it is running.
 window.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
   void sound.start();
@@ -159,7 +161,6 @@ syncSoundUi();
 syncPauseUi();
 window.requestAnimationFrame(tickPhase);
 
-// Small debug hook for the Playwright check and curious people.
 (window as unknown as { __orbit?: unknown }).__orbit = {
   motion,
   sound,

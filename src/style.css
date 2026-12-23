@@ -1,30 +1,23 @@
-/* Orbitmodels: observatory plate.
-   Night sky, chalk ink, one amber star, one red pin.
-   Type: Bricolage Grotesque Variable (voice) + JetBrains Mono (instruments). */
+/* Orbitmodels: deep-space observatory plate.
+   Minimalist chrome, plain 3D-anchored typography directly on space,
+   zero boxes/borders around diagram captions, zero visual clutter. */
 
 :root {
-  --sky: #06080f;
-  --sky-lift: #0c1120;
+  --sky: #040710;
+  --ink: #f4eee0;
+  --ink-2: #d3cfca;
+  --ink-3: #838ba0;
 
-  --ink: #efe7d6;
-  --ink-2: #a9adbd;
-  --ink-3: #7d8498;
+  --amber: #f2b35f;
+  --orbit: #8eb2ff;
+  --pin: #e84b3c;
 
-  --amber: #f2b35f; /* star + active station only */
-  --orbit: #86a6ff; /* revolution ring, REVOLUTION label */
-  --pin: #e2503f; /* you-are-here, and nothing else */
-
-  --rule: rgba(169, 173, 189, 0.2);
-  --rule-strong: rgba(239, 231, 214, 0.38);
-  --rule-pin: rgba(226, 80, 63, 0.55);
-
-  --r-plate: 0px;
-  --r-dot: 50%;
+  --rule-strong: rgba(244, 238, 224, 0.34);
 
   --sans: 'Bricolage Grotesque Variable', 'Space Grotesk', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace;
 
-  --margin: 40px;
+  --margin: 32px;
 
   color-scheme: dark;
   font-family: var(--sans);
@@ -90,10 +83,10 @@ button {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(120% 95% at 50% 48%, transparent 55%, rgba(2, 4, 9, 0.72) 100%);
+  background: radial-gradient(125% 100% at 50% 48%, transparent 58%, rgba(2, 4, 10, 0.68) 100%);
 }
 
-/* ------------------------------------------------------------ masthead */
+/* ------------------------------------------------------------ masthead (top-right symbols only) */
 .masthead {
   position: absolute;
   top: 0;
@@ -102,45 +95,15 @@ button {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 24px;
-  padding: 20px var(--margin) 0;
+  padding: 18px var(--margin) 0;
   pointer-events: none;
+  z-index: 8;
 }
 
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: var(--ink);
-}
-
-.wordmark-mark {
-  width: 16px;
-  height: 16px;
-  border-radius: var(--r-dot);
-  border: 1.5px solid var(--amber);
-  position: relative;
-  flex: none;
-}
-
-.wordmark-mark::after {
-  content: '';
-  position: absolute;
-  inset: -5px;
-  border-radius: var(--r-dot);
-  border: 1px solid var(--rule-strong);
-  transform: rotate(-24deg) scaleY(0.42);
-}
-
-/* Two bare icon buttons: pause/play and sound. No labels, no box. */
 .controls {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex: none;
+  gap: 6px;
   pointer-events: auto;
 }
 
@@ -148,11 +111,10 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
+  width: 38px;
+  height: 38px;
   color: var(--ink-3);
-  transition: color 0.15s ease;
+  transition: color 0.16s ease;
 }
 
 .switch:hover {
@@ -171,15 +133,14 @@ button {
 .switch-glyph {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 10px;
-  flex: none;
+  gap: 3px;
+  height: 11px;
 }
 
 .pause-glyph i {
   display: block;
   width: 2px;
-  height: 9px;
+  height: 10px;
   background: currentColor;
 }
 
@@ -198,6 +159,7 @@ button {
 
 .eq {
   align-items: flex-end;
+  gap: 2px;
 }
 
 .eq i {
@@ -228,18 +190,17 @@ button {
     height: 3px;
   }
   50% {
-    height: 10px;
+    height: 11px;
   }
 }
 
-/* ------------------------------------------------------------ station captions
-   The eight stations are written straight onto the diagram, each beside its
-   place on the revolution ring. Scene.ts places them every frame; the active
-   one is chalk, the rest are pencilled back. Click one to pin its station. */
-.phase-rail {
+/* ------------------------------------------------------------ 3D-anchored diagram text */
+.phase-rail,
+#label-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  overflow: hidden;
 }
 
 .phase-step {
@@ -248,157 +209,187 @@ button {
   left: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: max-content;
-  max-width: 200px;
-  text-align: left;
-  color: var(--ink-3);
-  pointer-events: auto;
-  will-change: transform, opacity;
-  transition: color 0.15s ease;
-}
-
-.phase-step[data-align='end'] {
-  align-items: flex-end;
-  text-align: right;
-}
-
-.phase-step[data-align='center'] {
   align-items: center;
   text-align: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: rgba(242, 236, 224, 0.8);
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transform-origin: center center;
+  transition: color 0.25s ease, text-shadow 0.25s ease;
+  text-shadow:
+    0 1px 6px rgba(2, 5, 14, 0.96),
+    0 0 18px rgba(2, 5, 14, 0.92);
 }
 
-.phase-index {
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  transition: color 0.15s ease;
+.phase-step .phase-index {
+  display: none;
 }
 
 .phase-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   font-family: var(--sans);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.16;
+  white-space: nowrap;
+}
+
+.phase-step.is-inner .phase-text {
+  font-size: 11.6px;
   font-weight: 500;
-  font-size: 15px;
-  line-height: 1.18;
-  letter-spacing: -0.005em;
-  text-wrap: balance;
+}
+
+.phase-step.is-mid .phase-text {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.phase-step.is-outer .phase-text {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 .phase-step:hover {
-  color: var(--ink-2);
+  color: #ffffff;
 }
 
+.phase-step.is-lit,
 .phase-step.is-active {
-  color: var(--ink);
+  color: #fffaf0;
+  text-shadow:
+    0 1px 6px rgba(2, 5, 14, 0.98),
+    0 0 18px rgba(154, 190, 255, 0.45);
 }
 
-.phase-step.is-active .phase-index {
-  color: var(--amber);
+.phase-step[data-body='claude'].is-lit,
+.phase-step[data-body='claude'].is-active {
+  text-shadow:
+    0 1px 6px rgba(2, 5, 14, 0.98),
+    0 0 18px rgba(236, 146, 98, 0.52);
+}
+
+.phase-step[data-body='gemini'].is-lit,
+.phase-step[data-body='gemini'].is-active {
+  text-shadow:
+    0 1px 6px rgba(2, 5, 14, 0.98),
+    0 0 18px rgba(244, 184, 96, 0.5);
 }
 
 .phase-step:focus-visible {
-  outline: 1px solid var(--amber);
-  outline-offset: 4px;
+  outline: none;
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
-/* On desktop every caption is plain text sitting next to the body it talks
-   about, like writing on the diagram itself. No plates, no boxes, no station
-   numbers. scene.ts places them each frame. */
-@media (min-width: 901px) {
-  .phase-step {
-    max-width: 190px;
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--ink-2);
-    text-shadow:
-      0 1px 4px rgba(2, 4, 9, 0.95),
-      0 0 14px rgba(2, 4, 9, 0.9);
-  }
-
-  .phase-step[data-body='gpt'],
-  .phase-step[data-body='claude'] {
-    max-width: 120px;
-    font-size: 12px;
-  }
-
-  .phase-step.is-active {
-    color: var(--ink);
-  }
-
-  .phase-step .phase-index {
-    display: none;
-  }
-}
-
-/* ------------------------------------------------------------ scene labels */
-#label-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
+/* ------------------------------------------------------------ structural plates & callouts */
 .label {
   position: absolute;
   top: 0;
   left: 0;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-2);
   white-space: nowrap;
-  will-change: transform;
-  transition: color 0.15s ease, opacity 0.12s ease;
+  will-change: transform, opacity;
+  transform-origin: center center;
+  pointer-events: none;
+  text-shadow:
+    0 1px 6px rgba(2, 5, 14, 0.96),
+    0 0 16px rgba(2, 5, 14, 0.92);
 }
 
-.label.is-hover,
-.label.is-active {
-  color: var(--ink);
+.label-plate.is-rotation {
+  font-family: var(--sans);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: rgba(245, 238, 224, 0.92);
 }
 
-.label-name {
-  display: inline-flex;
+.label-plate.is-revolution {
+  font-family: var(--sans);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(176, 204, 255, 0.92);
+}
+
+.label-callout {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  text-align: center;
+  font-family: var(--sans);
+  color: rgba(244, 238, 226, 0.9);
+  transition: color 0.16s ease;
 }
 
-.label-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--r-dot);
-  flex: none;
+.label-callout.is-hover {
+  color: #ffffff;
 }
 
-/* Loop names inked on the rings (created in scene.ts). */
-.label-plate {
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  color: var(--orbit);
+.label-callout.is-grok .callout-main {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
-.label-plate.is-inner {
-  color: var(--ink-3);
-  letter-spacing: 0.18em;
+.label-callout.is-grok .callout-sub {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(206, 214, 234, 0.88);
+  line-height: 1.22;
 }
 
-/* Playhead mark riding the outer ring: one small red dot, no plate. */
+.label-callout.is-belt .callout-main {
+  font-size: 17.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: rgba(226, 220, 255, 0.92);
+}
+
+/* Qwen model sizes: bold crisp numerals beside each belt icon, just like the meme */
+.label-size {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: rgba(226, 220, 255, 0.9);
+}
+
+/* ------------------------------------------------------------ red "You are here" map pin */
 .pin {
   position: absolute;
   top: 0;
   left: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--r-dot);
-  background: var(--pin);
-  box-shadow: 0 0 0 4px rgba(226, 80, 63, 0.16);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--pin);
   pointer-events: none;
-  will-change: transform;
-  transition: opacity 0.12s ease;
+  will-change: transform, opacity;
+  transform-origin: left center;
+  z-index: 4;
+  filter: drop-shadow(0 2px 8px rgba(2, 4, 12, 0.95));
+}
+
+.pin-svg {
+  width: 14px;
+  height: 18px;
+  flex: none;
+}
+
+.pin-label {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #f07668;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------ hover tip */
@@ -407,19 +398,18 @@ button {
   left: 0;
   top: 0;
   width: max-content;
-  max-width: 250px;
+  max-width: 260px;
   padding: 10px 12px 11px;
   border: 1px solid var(--rule-strong);
-  border-radius: var(--r-plate);
-  background: #0a0f1c;
+  background: rgba(8, 12, 24, 0.94);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.42;
   color: var(--ink-2);
   opacity: 0;
   transform: translate3d(0, 0, 0);
-  transition: opacity 0.12s ease;
+  transition: opacity 0.14s ease;
   pointer-events: none;
-  z-index: 6;
+  z-index: 9;
 }
 
 .tip.is-visible {
@@ -443,53 +433,41 @@ button {
   content: '';
   width: 6px;
   height: 6px;
-  border-radius: var(--r-dot);
+  border-radius: 50%;
   flex: none;
   background: var(--tip-accent, var(--amber));
 }
 
-/* ------------------------------------------------------------ footnote */
+/* ------------------------------------------------------------ subtle footnote */
 .footnote {
   position: absolute;
   left: var(--margin);
   right: var(--margin);
-  bottom: 22px;
+  bottom: 18px;
   display: flex;
   align-items: center;
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.02em;
-  color: var(--ink-3);
+  color: rgba(145, 154, 178, 0.65);
   pointer-events: none;
+  z-index: 6;
 }
 
 .footnote > span + span::before {
   content: '·';
-  margin: 0 12px;
-  color: var(--ink-2);
+  margin: 0 11px;
+  color: rgba(169, 178, 202, 0.45);
 }
 
-
-/* ------------------------------------------------------------ narrow layout
-   Captions collapse into one voice: the active station's line sits under the
-   diagram, with the eight station numbers as a quiet index beneath it. */
-@media (max-width: 1100px) {
+/* ------------------------------------------------------------ narrow / portrait layout */
+@media (max-width: 900px) {
   :root {
-    --margin: 20px;
+    --margin: 18px;
   }
 
   .masthead {
-    padding: 16px var(--margin) 0;
-    gap: 12px;
-  }
-
-  .wordmark {
-    font-size: 12px;
-  }
-
-  .switch {
-    height: 40px;
-    padding: 0 12px;
+    padding: 14px var(--margin) 0;
   }
 
   .phase-rail {
@@ -505,78 +483,80 @@ button {
     top: auto;
     left: auto;
     transform: none !important;
-    width: auto;
-    min-width: 40px;
-    min-height: 40px;
-    max-width: none;
-    padding: 0;
-    align-items: center;
+    min-width: 30px;
+    min-height: 36px;
     justify-content: center;
+    opacity: 1 !important;
   }
 
   .phase-step .phase-text {
     display: none;
   }
 
-  .phase-index {
-    padding: 12px 4px;
-    font-size: 11px;
-    letter-spacing: 0.1em;
+  .phase-step .phase-index {
+    display: block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    color: var(--ink-3);
+    padding: 8px 4px;
   }
 
   .phase-step.is-active {
     position: absolute;
     left: var(--margin);
     right: var(--margin);
-    bottom: 84px;
+    bottom: 78px;
     top: auto;
-    min-width: 0;
-    min-height: 0;
-    padding: 0;
-    align-items: center;
-    text-align: center;
     pointer-events: none;
   }
 
   .phase-step.is-active .phase-index {
-    padding: 0;
-    font-size: 10px;
+    color: var(--amber);
+    padding: 0 0 4px;
   }
 
   .phase-step.is-active .phase-text {
     display: block;
-    font-size: clamp(19px, 5.2vw, 24px);
-    line-height: 1.1;
-    letter-spacing: -0.01em;
+    white-space: normal;
+    font-size: clamp(17px, 4.8vw, 22px);
+    line-height: 1.15;
     color: var(--ink);
   }
 
-  .footnote {
-    bottom: 14px;
+  .phase-step.is-active .phase-line::after {
+    content: ' ';
+  }
+
+  .label-plate.is-rotation,
+  .label-plate.is-revolution {
+    font-size: 13px;
+  }
+
+  .label-callout.is-grok .callout-main,
+  .label-callout.is-grok .callout-sub {
+    font-size: 11px;
+  }
+
+  .label-callout.is-belt .callout-main {
+    font-size: 13px;
+  }
+
+  .label-size {
+    font-size: 10.5px;
+  }
+
+  .pin-label {
     font-size: 10px;
-    white-space: nowrap;
-    overflow: hidden;
+  }
+
+  .footnote {
+    bottom: 12px;
+    font-size: 10px;
   }
 
   .footnote > span:not(:first-child) {
     display: none;
-  }
-
-  .label-plate {
-    display: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .label {
-    font-size: 9px;
-    letter-spacing: 0.06em;
-  }
-}
-
-@media (pointer: coarse) {
-  .switch {
-    height: 44px;
   }
 }
 
@@ -590,7 +570,6 @@ button {
   .phase-step,
   .switch,
   .tip,
-  .phase-index,
   .pin {
     transition: none;
   }

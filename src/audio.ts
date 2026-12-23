@@ -1,70 +1,79 @@
-// Dark, slow melodic soundscape: a low sub bed and brown-noise rumble, a warm
-// minor-key pad, and a sparse felt-piano-like melody that wanders through a
-// D-minor pentatonic pool over a long dark reverb. Everything is synthesized
-// at runtime, so there are no assets. Browsers require a gesture before audio
-// can start, so the UI calls start() on the first click or key press.
+// Dark, melodic abyssal space soundscape synthesized live via Web Audio.
+// Warm crossfaded D-minor / D-Dorian pads (no pitch-gliding mud), a deep calm
+// sub-bass bed, distant solar-wind rumble, and chord-aware felt-piano motifs
+// floating through a long dark stereo reverb and tape-like echo.
 
 export interface SoundHandle {
   start(): Promise<void>;
   toggle(): boolean;
   setEnabled(enabled: boolean): void;
   isEnabled(): boolean;
-  /** Current AudioContext state ('none' before the first gesture). */
+  /** Soft harmonic chime tuned to the current chord when selecting a body or station. */
+  chime(step?: number): void;
   state(): string;
   dispose(): void;
 }
 
 type LiveNode = OscillatorNode | AudioBufferSourceNode;
 
-const MASTER = 0.55;
-const FADE_IN = 0.9;
-const FADE_TOGGLE = 0.3;
-const REVERB_SECONDS = 8.5;
+const MASTER = 0.52;
+const FADE_IN = 1.1;
+const FADE_TOGGLE = 0.28;
+const REVERB_SECONDS = 8.0;
 
-// Low bed: kept quiet so it supports the harmony instead of being the whole mix.
-const SUB_FREQS = [36.71, 55.0, 73.42, 87.31]; // D1, A1, D2, F2
-const SUB_DETUNE = [-5, 4, -3, 6];
-const SUB_GAIN = [0.05, 0.05, 0.036, 0.03];
-const SUB_SWAY = [0.018, 0.018, 0.015, 0.015];
+interface ChordVoicing {
+  root: number;
+  pad: readonly number[];
+  melody: readonly number[];
+}
 
-// D minor progression, voiced around the middle register so the harmony is
-// actually heard: Dm7, Bbmaj7, Gm7, Am7.
-const CHORDS = [
-  [146.83, 174.61, 220.0, 261.63, 293.66], // D3 F3 A3 C4 D4
-  [116.54, 146.83, 174.61, 220.0, 233.08], // Bb2 D3 F3 A3 Bb3
-  [98.0, 116.54, 146.83, 174.61, 196.0], // G2 Bb2 D3 F3 G3
-  [110.0, 130.81, 164.81, 196.0, 220.0], // A2 C3 E3 G3 A3
+// Four lush, dark, contemplative minor voicings (Dm9 -> Bbmaj7 -> Gm9 -> Asus4/Am7)
+const PROGRESSION: readonly ChordVoicing[] = [
+  {
+    root: 73.42, // D2
+    pad: [146.83, 174.61, 220.0, 261.63, 329.63], // D3 F3 A3 C4 E4 (Dm9)
+    melody: [293.66, 329.63, 349.23, 440.0, 523.25, 587.33], // D4 E4 F4 A4 C5 D5
+  },
+  {
+    root: 58.27, // Bb1
+    pad: [116.54, 174.61, 220.0, 261.63, 293.66], // Bb2 F3 A3 C4 D4 (Bbmaj9)
+    melody: [261.63, 293.66, 349.23, 440.0, 523.25, 587.33], // C4 D4 F4 A4 C5 D5
+  },
+  {
+    root: 49.0, // G1
+    pad: [146.83, 174.61, 196.0, 233.08, 293.66], // D3 F3 G3 Bb3 D4 (Gm7)
+    melody: [233.08, 293.66, 349.23, 392.0, 440.0, 587.33], // Bb3 D4 F4 G4 A4 D5
+  },
+  {
+    root: 55.0, // A1
+    pad: [130.81, 164.81, 196.0, 220.0, 293.66], // C3 E3 G3 A3 D4 (Am11)
+    melody: [220.0, 261.63, 293.66, 329.63, 392.0, 440.0], // A3 C4 D4 E4 G4 A4
+  },
 ];
-const PAD_GAIN = [0.06, 0.055, 0.055, 0.045, 0.038];
-const PAD_DETUNE = [3, -4, 2, -3, 5];
 
-// D minor pentatonic across two octaves: the melody stays in the dark mode
-// without ever sounding chromatic or tense.
-const MELODY_POOL = [220.0, 261.63, 293.66, 349.23, 392.0, 440.0, 523.25, 587.33];
-
-function makeReverb(audio: AudioContext): ConvolverNode {
-  const seconds = REVERB_SECONDS;
-  const length = Math.floor(audio.sampleRate * seconds);
+function makeDarkReverb(audio: AudioContext): ConvolverNode {
+  const length = Math.floor(audio.sampleRate * REVERB_SECONDS);
   const impulse = audio.createBuffer(2, length, audio.sampleRate);
   let energy = 0;
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
-    // Two cascaded one-poles smear the noise into a dark, airless wash.
-    let a = 0;
-    let b = 0;
+    let lp1 = 0;
+    let lp2 = 0;
     for (let i = 0; i < length; i++) {
       const t = i / audio.sampleRate;
-      const fadeIn = Math.min(1, t / 0.4);
-      const fadeOut = Math.min(1, (seconds - t) / 0.6);
-      const env = Math.exp((-4.2 * t) / seconds) * fadeIn * fadeOut;
-      a += (Math.random() * 2 - 1 - a) * 0.045;
-      b += (a - b) * 0.045;
-      const v = b * env;
+      const attack = Math.min(1, t / 0.25);
+      const tail = Math.exp((-4.4 * t) / REVERB_SECONDS);
+      const fadeOut = Math.min(1, (REVERB_SECONDS - t) / 0.5);
+      const white = Math.random() * 2 - 1;
+      // Dark two-pole filter keeps the tail velvety and warm, never harsh or metallic.
+      lp1 += (white - lp1) * 0.055;
+      lp2 += (lp1 - lp2) * 0.055;
+      const v = lp2 * attack * tail * fadeOut;
       data[i] = v;
       energy += v * v;
     }
   }
-  const scale = 0.8 / Math.sqrt(energy / 2);
+  const scale = 0.85 / Math.sqrt(energy / 2);
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
     for (let i = 0; i < length; i++) data[i] *= scale;
@@ -75,17 +84,16 @@ function makeReverb(audio: AudioContext): ConvolverNode {
   return conv;
 }
 
-function makeNoise(audio: AudioContext): AudioBuffer {
-  const seconds = 8;
+function makeBrownNoise(audio: AudioContext): AudioBuffer {
+  const seconds = 10;
   const length = Math.floor(audio.sampleRate * seconds);
-  const fade = Math.floor(audio.sampleRate * 0.3);
+  const fade = Math.floor(audio.sampleRate * 0.4);
   const buffer = audio.createBuffer(2, length, audio.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const raw = new Float32Array(length + fade);
     let last = 0;
     for (let i = 0; i < raw.length; i++) {
-      // Leaky integrator: brown-ish noise with all its weight far below 1 kHz.
-      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      last = (last + 0.018 * (Math.random() * 2 - 1)) / 1.018;
       raw[i] = last;
     }
     for (let i = 0; i < fade; i++) {
@@ -94,7 +102,7 @@ function makeNoise(audio: AudioContext): AudioBuffer {
     }
     let peak = 0;
     for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(raw[i]));
-    const scale = peak > 0 ? 0.7 / peak : 0;
+    const scale = peak > 0 ? 0.65 / peak : 0;
     const data = buffer.getChannelData(ch);
     for (let i = 0; i < length; i++) data[i] = raw[i] * scale;
   }
@@ -104,189 +112,205 @@ function makeNoise(audio: AudioContext): AudioBuffer {
 export function createSound(): SoundHandle {
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
-  let reverbNode: ConvolverNode | null = null;
-  let delayNode: DelayNode | null = null;
+  let reverb: ConvolverNode | null = null;
+  let delayL: DelayNode | null = null;
+  let delayR: DelayNode | null = null;
+  let subOsc: OscillatorNode | null = null;
+  let subFifth: OscillatorNode | null = null;
+
   let started = false;
   let enabled = true;
-  let sonarVoices = 0;
-  let sonarTimer = 0;
-  let melodyTimer = 0;
-  let chordIndex = 0;
+  let chordIdx = 0;
 
-  const intervals: number[] = [];
   const timeouts = new Set<number>();
   const live = new Set<LiveNode>();
-  const subOscs: OscillatorNode[] = [];
-  const padOscs: OscillatorNode[] = [];
 
-  function track(node: LiveNode): void {
-    live.add(node);
-  }
-
-  function later(fn: () => void, delay: number): number {
+  function later(fn: () => void, ms: number): number {
     const id = window.setTimeout(() => {
       timeouts.delete(id);
       fn();
-    }, delay);
+    }, ms);
     timeouts.add(id);
     return id;
   }
 
-  function fade(target: number, time: number): void {
+  function fadeMaster(target: number, tc: number): void {
     if (!ctx || !master) return;
     const now = ctx.currentTime;
     master.gain.cancelScheduledValues(now);
-    master.gain.setTargetAtTime(target, now, time);
+    master.gain.setTargetAtTime(target, now, tc);
   }
 
-  // One soft, rounded note: sine core, quiet triangle warmth and a half-volume
-  // sub octave. Slow attack, long decay, mostly wet so it reads as far away.
-  function playNote(freq: number, when: number, vel: number, dur: number): void {
+  /**
+   * Blooms one warm chord pad voice that fades in over 4.5s, holds softly,
+   * then dissolves over 6.5s. Overlapping chords crossfade seamlessly without
+   * any dissonant oscillator pitch glides.
+   */
+  function bloomChord(voicing: ChordVoicing): void {
     const audio = ctx;
-    if (!audio || !started || !enabled || !master || !reverbNode) return;
+    if (!audio || !master || !reverb) return;
 
-    const osc = audio.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
+    const now = audio.currentTime;
+    const dur = 18.0;
 
-    const warm = audio.createOscillator();
-    warm.type = 'triangle';
-    warm.frequency.value = freq;
-    warm.detune.value = 5;
-    const warmGain = audio.createGain();
-    warmGain.gain.value = 0.22;
+    // Gentle sub-bass root glides slowly an octave below the pad
+    if (subOsc && subFifth) {
+      subOsc.frequency.setTargetAtTime(voicing.root, now, 1.8);
+      subFifth.frequency.setTargetAtTime(voicing.root * 1.5, now, 1.8);
+    }
+
+    const bus = audio.createGain();
+    bus.gain.setValueAtTime(0.0001, now);
+    bus.gain.linearRampToValueAtTime(0.22, now + 4.8);
+    bus.gain.setValueAtTime(0.22, now + dur - 6.5);
+    bus.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    const lp = audio.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(340, now);
+    lp.frequency.linearRampToValueAtTime(640, now + 8.0);
+    lp.frequency.linearRampToValueAtTime(360, now + dur);
+    lp.Q.value = 0.55;
+
+    const dry = audio.createGain();
+    dry.gain.value = 0.24;
+    const wet = audio.createGain();
+    wet.gain.value = 0.92;
+    bus.connect(lp);
+    lp.connect(dry).connect(master);
+    lp.connect(wet).connect(reverb);
+
+    voicing.pad.forEach((freq, i) => {
+      const osc = audio.createOscillator();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.value = freq;
+      osc.detune.value = (i - 2) * 3.2;
+
+      const g = audio.createGain();
+      g.gain.value = [0.24, 0.21, 0.2, 0.16, 0.14][i] ?? 0.14;
+
+      const pan = audio.createStereoPanner();
+      pan.pan.value = ((i / (voicing.pad.length - 1)) - 0.5) * 0.72;
+
+      osc.connect(g).connect(pan).connect(bus);
+      osc.start(now);
+      osc.stop(now + dur + 0.15);
+      live.add(osc);
+      osc.onended = () => live.delete(osc);
+    });
+  }
+
+  /**
+   * Soft felt-piano / electric-celesta note: warm sine body, subtle triangle
+   * shimmer, gentle lowpass pluck envelope, stereo panned into reverb + echo.
+   */
+  function playNote(freq: number, when: number, vel: number, dur: number, panPos = 0): void {
+    const audio = ctx;
+    if (!audio || !started || !enabled || !master || !reverb) return;
+
+    const core = audio.createOscillator();
+    core.type = 'sine';
+    core.frequency.value = freq;
+
+    const over = audio.createOscillator();
+    over.type = 'triangle';
+    over.frequency.value = freq;
+    over.detune.value = 4.5;
+    const overGain = audio.createGain();
+    overGain.gain.value = 0.18;
 
     const sub = audio.createOscillator();
     sub.type = 'sine';
-    sub.frequency.value = freq / 2;
+    sub.frequency.value = freq * 0.5;
     const subGain = audio.createGain();
-    subGain.gain.value = 0.28;
+    subGain.gain.value = 0.22;
 
-    const tone = audio.createBiquadFilter();
-    tone.type = 'lowpass';
-    tone.frequency.value = 1500;
-    tone.Q.value = 0.4;
+    const lp = audio.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1650, when);
+    lp.frequency.exponentialRampToValueAtTime(520, when + dur + 1.2);
+    lp.Q.value = 0.35;
 
     const env = audio.createGain();
     const peak = 0.115 * vel;
-    const end = when + dur + 2.4;
+    const end = when + dur + 2.2;
     env.gain.setValueAtTime(0.0001, when);
-    env.gain.exponentialRampToValueAtTime(peak, when + 0.12);
-    env.gain.exponentialRampToValueAtTime(peak * 0.55, when + dur * 0.5);
+    env.gain.linearRampToValueAtTime(peak, when + 0.045);
+    env.gain.exponentialRampToValueAtTime(peak * 0.42, when + dur * 0.45);
     env.gain.exponentialRampToValueAtTime(0.0001, end);
 
-    osc.connect(tone);
-    warm.connect(warmGain).connect(tone);
-    sub.connect(subGain).connect(tone);
-    tone.connect(env);
+    const pan = audio.createStereoPanner();
+    pan.pan.value = panPos;
+
+    core.connect(lp);
+    over.connect(overGain).connect(lp);
+    sub.connect(subGain).connect(lp);
+    lp.connect(env).connect(pan);
 
     const dry = audio.createGain();
-    dry.gain.value = 0.3;
+    dry.gain.value = 0.34;
     const wet = audio.createGain();
-    wet.gain.value = 1.0;
-    env.connect(dry).connect(master);
-    env.connect(wet).connect(reverbNode);
-    if (delayNode) env.connect(delayNode);
+    wet.gain.value = 0.96;
+    pan.connect(dry).connect(master);
+    pan.connect(wet).connect(reverb);
+    if (delayL && delayR) {
+      const send = audio.createGain();
+      send.gain.value = 0.34;
+      pan.connect(send);
+      send.connect(panPos <= 0 ? delayL : delayR);
+    }
 
-    osc.start(when);
-    warm.start(when);
+    core.start(when);
+    over.start(when);
     sub.start(when);
-    osc.stop(end + 0.1);
-    warm.stop(end + 0.1);
+    core.stop(end + 0.1);
+    over.stop(end + 0.1);
     sub.stop(end + 0.1);
 
-    live.add(osc);
-    live.add(warm);
+    live.add(core);
+    live.add(over);
     live.add(sub);
-    warm.onended = () => {
-      live.delete(osc);
-      live.delete(warm);
+    core.onended = () => {
+      live.delete(core);
+      live.delete(over);
       live.delete(sub);
     };
   }
 
-  // A slow phrase of 4-7 notes that steps gently up and down the pentatonic
-  // pool, then leaves room for the reverb before the next phrase.
-  function playPhrase(): void {
-    if (!ctx || !started) return;
-    const now = ctx.currentTime;
-    const count = 4 + Math.floor(Math.random() * 4);
-    let step = 1 + Math.floor(Math.random() * 5);
-    let t = 0;
-    for (let i = 0; i < count; i++) {
-      if (i > 0 && Math.random() < 0.16) {
-        t += 0.8 + Math.random() * 0.8;
-      }
-      const moves = [-2, -1, -1, 0, 1, 1, 2];
-      step = Math.max(0, Math.min(MELODY_POOL.length - 1, step + moves[Math.floor(Math.random() * moves.length)]));
-      const accent = i === 0 ? 1 : i === count - 1 ? 0.78 : 0.62 + Math.random() * 0.2;
-      playNote(MELODY_POOL[step], now + t, accent, 1.4 + Math.random() * 1.6);
-      t += 0.95 + Math.random() * 1.0;
+  /** Plays a slow, musical 4-6 note arpeggiated motif harmonically locked to the active chord. */
+  function schedulePhrase(): void {
+    if (!ctx) return;
+    if (started && enabled) {
+      const chord = PROGRESSION[chordIdx];
+      const pool = chord.melody;
+      const now = ctx.currentTime + 0.05;
+      // Musical contour patterns (ascending, arch, descending call-and-response)
+      const patterns = [
+        [0, 2, 4, 3, 1],
+        [1, 3, 5, 4],
+        [4, 3, 2, 0, 2],
+        [0, 1, 3, 4, 5, 3],
+      ];
+      const pat = patterns[Math.floor(Math.random() * patterns.length)];
+      let t = 0;
+      pat.forEach((idx, i) => {
+        const freq = pool[Math.min(pool.length - 1, idx)];
+        const vel = i === 0 ? 0.95 : i === pat.length - 1 ? 0.72 : 0.6 + Math.random() * 0.22;
+        const pan = (Math.random() - 0.5) * 0.85;
+        playNote(freq, now + t, vel, 1.5 + Math.random() * 1.1, pan);
+        t += 0.72 + (i === 2 ? 0.55 : 0.25) + Math.random() * 0.35;
+      });
     }
-    melodyTimer = later(playPhrase, 3800 + Math.random() * 5200);
+    later(schedulePhrase, 6800 + Math.random() * 4400);
   }
 
-  // A distant pressure pulse: slow glide down a few semitones, soft attack,
-  // long release, and a quiet octave below for weight.
-  function playSonar(): void {
-    const audio = ctx;
-    if (!audio || !started || !enabled || !master || !reverbNode || !delayNode) return;
-    if (sonarVoices >= 2) return;
-
-    const now = audio.currentTime;
-    const base = 80 + Math.random() * 95;
-    const ratio = Math.pow(2, -(2 + Math.random() * 3) / 12);
-    const glide = 1.2 + Math.random() * 2.4;
-    const attack = 0.6 + Math.random() * 0.9;
-    const release = 3 + Math.random() * 2.5;
-    const peak = 0.04 + Math.random() * 0.025;
-    const stopAt = now + attack + release + 0.2;
-
-    const osc = audio.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(base * ratio, now + glide);
-
-    const sub = audio.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(base * 0.5, now);
-    sub.frequency.exponentialRampToValueAtTime(base * 0.5 * ratio, now + glide);
-
-    const subGain = audio.createGain();
-    subGain.gain.value = 0.35;
-
-    const env = audio.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peak, now + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + attack + release);
-
-    osc.connect(env);
-    sub.connect(subGain).connect(env);
-    env.connect(master);
-    env.connect(reverbNode);
-    env.connect(delayNode);
-
-    osc.start(now);
-    sub.start(now);
-    osc.stop(stopAt);
-    sub.stop(stopAt);
-
-    sonarVoices++;
-    live.add(osc);
-    live.add(sub);
-    osc.onended = () => {
-      sonarVoices = Math.max(0, sonarVoices - 1);
-      live.delete(osc);
-      live.delete(sub);
-    };
-  }
-
-  function scheduleSonar(delay: number): void {
-    sonarTimer = later(() => {
-      sonarTimer = 0;
-      playSonar();
-      if (ctx) scheduleSonar(6000 + Math.random() * 8000);
-    }, delay);
+  function scheduleChords(): void {
+    if (!ctx) return;
+    bloomChord(PROGRESSION[chordIdx]);
+    later(() => {
+      chordIdx = (chordIdx + 1) % PROGRESSION.length;
+      scheduleChords();
+    }, 13000);
   }
 
   function build(audio: AudioContext): void {
@@ -294,194 +318,94 @@ export function createSound(): SoundHandle {
     mix.gain.value = 0;
     master = mix;
 
-    // Keep inaudible sub energy from eating headroom; leave enough top for the
-    // melody to read clearly without any glassy highs.
-    const lowCut = audio.createBiquadFilter();
-    lowCut.type = 'highpass';
-    lowCut.frequency.value = 26;
-    lowCut.Q.value = 0.7;
+    const hp = audio.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 28;
+    hp.Q.value = 0.7;
 
-    const tone = audio.createBiquadFilter();
-    tone.type = 'lowpass';
-    tone.frequency.value = 1800;
-    tone.Q.value = 0.4;
+    const warmth = audio.createBiquadFilter();
+    warmth.type = 'lowpass';
+    warmth.frequency.value = 2100;
+    warmth.Q.value = 0.35;
 
     const limiter = audio.createDynamicsCompressor();
-    limiter.threshold.value = -13;
+    limiter.threshold.value = -12;
     limiter.knee.value = 18;
     limiter.ratio.value = 4;
-    limiter.attack.value = 0.02;
-    limiter.release.value = 0.5;
+    limiter.attack.value = 0.015;
+    limiter.release.value = 0.45;
 
-    mix.connect(lowCut).connect(tone).connect(limiter).connect(audio.destination);
+    mix.connect(hp).connect(warmth).connect(limiter).connect(audio.destination);
 
-    reverbNode = makeReverb(audio);
-    const wet = audio.createGain();
-    wet.gain.value = 0.8;
-    reverbNode.connect(wet).connect(mix);
+    reverb = makeDarkReverb(audio);
+    const revGain = audio.createGain();
+    revGain.gain.value = 0.78;
+    reverb.connect(revGain).connect(mix);
 
-    // --- pad: warm minor chords, mostly wet, drifting through the progression
-    const padBus = audio.createGain();
-    padBus.gain.value = 0.85;
-    const padFilter = audio.createBiquadFilter();
-    padFilter.type = 'lowpass';
-    padFilter.frequency.value = 620;
-    padFilter.Q.value = 0.6;
-    padBus.connect(padFilter);
-    const padWet = audio.createGain();
-    padWet.gain.value = 0.9;
-    const padDry = audio.createGain();
-    padDry.gain.value = 0.2;
-    padFilter.connect(padWet).connect(reverbNode);
-    padFilter.connect(padDry).connect(mix);
+    // Stereo ping-pong cosmic tape delay
+    delayL = audio.createDelay(2.5);
+    delayR = audio.createDelay(2.5);
+    delayL.delayTime.value = 0.54;
+    delayR.delayTime.value = 0.81;
 
-    CHORDS[0].forEach((freq, k) => {
-      const osc = audio.createOscillator();
-      osc.type = k % 2 === 0 ? 'triangle' : 'sine';
-      osc.frequency.value = freq;
-      osc.detune.value = PAD_DETUNE[k];
-      const gain = audio.createGain();
-      gain.gain.value = PAD_GAIN[k];
-      osc.connect(gain).connect(padBus);
-      osc.start();
-      track(osc);
-      padOscs.push(osc);
-    });
+    const fbL = audio.createGain();
+    fbL.gain.value = 0.32;
+    const fbR = audio.createGain();
+    fbR.gain.value = 0.3;
 
-    const padSweep = audio.createOscillator();
-    padSweep.frequency.value = 0.017;
-    const padSweepDepth = audio.createGain();
-    padSweepDepth.gain.value = 150;
-    padSweep.connect(padSweepDepth).connect(padFilter.frequency);
-    padSweep.start();
-    track(padSweep);
+    const dFilterL = audio.createBiquadFilter();
+    dFilterL.type = 'lowpass';
+    dFilterL.frequency.value = 950;
+    const dFilterR = audio.createBiquadFilter();
+    dFilterR.type = 'lowpass';
+    dFilterR.frequency.value = 880;
 
-    const padSwell = audio.createOscillator();
-    padSwell.frequency.value = 0.023;
-    const padSwellDepth = audio.createGain();
-    padSwellDepth.gain.value = 0.12;
-    padSwell.connect(padSwellDepth).connect(padBus.gain);
-    padSwell.start();
-    track(padSwell);
+    const panL = audio.createStereoPanner();
+    panL.pan.value = -0.65;
+    const panR = audio.createStereoPanner();
+    panR.pan.value = 0.65;
 
-    // --- sub drone: dry, centered, beating slowly against itself
-    const subGains: GainNode[] = [];
-    SUB_FREQS.forEach((freq, k) => {
-      const osc = audio.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      osc.detune.value = SUB_DETUNE[k];
-      const gain = audio.createGain();
-      gain.gain.value = SUB_GAIN[k];
-      osc.connect(gain).connect(mix);
-      osc.start();
-      track(osc);
-      subOscs.push(osc);
-      subGains.push(gain);
-    });
+    delayL.connect(dFilterL);
+    delayR.connect(dFilterR);
+    dFilterL.connect(fbL).connect(delayR);
+    dFilterR.connect(fbR).connect(delayL);
+    dFilterL.connect(panL).connect(reverb);
+    dFilterR.connect(panR).connect(reverb);
 
-    const swayA = audio.createOscillator();
-    swayA.frequency.value = 0.027;
-    const swayADepth = audio.createGain();
-    swayADepth.gain.value = SUB_SWAY[0];
-    swayA.connect(swayADepth);
-    swayADepth.connect(subGains[0].gain);
-    swayADepth.connect(subGains[1].gain);
-    swayA.start();
-    track(swayA);
+    // Subtle abyssal sub-bass bed
+    subOsc = audio.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.value = PROGRESSION[0].root;
+    const subGain = audio.createGain();
+    subGain.gain.value = 0.085;
+    subOsc.connect(subGain).connect(mix);
+    subOsc.start();
+    live.add(subOsc);
 
-    const swayB = audio.createOscillator();
-    swayB.frequency.value = 0.0185;
-    const swayBDepth = audio.createGain();
-    swayBDepth.gain.value = SUB_SWAY[2];
-    swayB.connect(swayBDepth);
-    swayBDepth.connect(subGains[2].gain);
-    swayBDepth.connect(subGains[3].gain);
-    swayB.start();
-    track(swayB);
+    subFifth = audio.createOscillator();
+    subFifth.type = 'sine';
+    subFifth.frequency.value = PROGRESSION[0].root * 1.5;
+    const fifthGain = audio.createGain();
+    fifthGain.gain.value = 0.032;
+    subFifth.connect(fifthGain).connect(mix);
+    subFifth.start();
+    live.add(subFifth);
 
-    // --- rumble and wind: one brown-noise loop, two very different filters
+    // Whisper-soft deep space brown-noise rumble
     const noise = audio.createBufferSource();
-    noise.buffer = makeNoise(audio);
+    noise.buffer = makeBrownNoise(audio);
     noise.loop = true;
-
     const rumble = audio.createBiquadFilter();
     rumble.type = 'lowpass';
-    rumble.frequency.value = 140;
-    rumble.Q.value = 0.5;
+    rumble.frequency.value = 135;
     const rumbleGain = audio.createGain();
-    rumbleGain.gain.value = 0.07;
+    rumbleGain.gain.value = 0.055;
     noise.connect(rumble).connect(rumbleGain).connect(mix);
-
-    const rumbleSweep = audio.createOscillator();
-    rumbleSweep.frequency.value = 0.017;
-    const rumbleSweepDepth = audio.createGain();
-    rumbleSweepDepth.gain.value = 45;
-    rumbleSweep.connect(rumbleSweepDepth).connect(rumble.frequency);
-    rumbleSweep.start();
-    track(rumbleSweep);
-
-    const rumbleSwell = audio.createOscillator();
-    rumbleSwell.frequency.value = 0.021;
-    const rumbleSwellDepth = audio.createGain();
-    rumbleSwellDepth.gain.value = 0.022;
-    rumbleSwell.connect(rumbleSwellDepth).connect(rumbleGain.gain);
-    rumbleSwell.start();
-    track(rumbleSwell);
-
-    const wind = audio.createBiquadFilter();
-    wind.type = 'bandpass';
-    wind.frequency.value = 300;
-    wind.Q.value = 0.6;
-    const windGain = audio.createGain();
-    windGain.gain.value = 0.02;
-    noise.connect(wind).connect(windGain).connect(mix);
-
-    const windSwell = audio.createOscillator();
-    windSwell.frequency.value = 0.014;
-    const windSwellDepth = audio.createGain();
-    windSwellDepth.gain.value = 0.008;
-    windSwell.connect(windSwellDepth).connect(windGain.gain);
-    windSwell.start();
-    track(windSwell);
-
     noise.start();
-    track(noise);
+    live.add(noise);
 
-    // --- long delayed tail for both the melody and the sonar
-    delayNode = audio.createDelay(3);
-    delayNode.delayTime.value = 0.68;
-    const feedback = audio.createGain();
-    feedback.gain.value = 0.32;
-    const delayWet = audio.createGain();
-    delayWet.gain.value = 0.35;
-    delayNode.connect(feedback).connect(delayNode);
-    delayNode.connect(delayWet).connect(reverbNode);
-
-    intervals.push(
-      window.setInterval(() => {
-        if (!ctx) return;
-        chordIndex = (chordIndex + 1) % CHORDS.length;
-        const chord = CHORDS[chordIndex];
-        const now = ctx.currentTime;
-        padOscs.forEach((osc, k) => {
-          osc.frequency.setTargetAtTime(chord[k], now, 4.5);
-        });
-      }, 20000),
-    );
-
-    intervals.push(
-      window.setInterval(() => {
-        if (!ctx) return;
-        const now = ctx.currentTime;
-        subOscs.forEach((osc, k) => {
-          osc.detune.setTargetAtTime(SUB_DETUNE[k] + (Math.random() * 6 - 3), now, 4);
-        });
-      }, 9000),
-    );
-
-    scheduleSonar(3000 + Math.random() * 2500);
-    melodyTimer = later(playPhrase, 2500);
+    scheduleChords();
+    later(schedulePhrase, 1600);
   }
 
   async function start(): Promise<void> {
@@ -497,7 +421,7 @@ export function createSound(): SoundHandle {
     if (audio.state === 'running') {
       if (!started) {
         started = true;
-        fade(enabled ? MASTER : 0, FADE_IN);
+        fadeMaster(enabled ? MASTER : 0, FADE_IN);
       }
       return;
     }
@@ -512,7 +436,7 @@ export function createSound(): SoundHandle {
       return;
     }
     started = true;
-    fade(enabled ? MASTER : 0, FADE_IN);
+    fadeMaster(enabled ? MASTER : 0, FADE_IN);
   }
 
   return {
@@ -520,44 +444,40 @@ export function createSound(): SoundHandle {
     state: () => (ctx ? ctx.state : 'none'),
     toggle() {
       enabled = !enabled;
-      fade(enabled ? MASTER : 0, FADE_TOGGLE);
+      fadeMaster(enabled ? MASTER : 0, FADE_TOGGLE);
       return enabled;
     },
     setEnabled(v: boolean) {
       enabled = v;
-      fade(v ? MASTER : 0, FADE_TOGGLE);
+      fadeMaster(v ? MASTER : 0, FADE_TOGGLE);
     },
     isEnabled: () => enabled,
+    chime(step = 0) {
+      if (!ctx || !started || !enabled) return;
+      const pool = PROGRESSION[chordIdx].melody;
+      const note = pool[Math.abs(step) % pool.length];
+      playNote(note, ctx.currentTime + 0.01, 0.55, 1.2, (Math.random() - 0.5) * 0.4);
+    },
     dispose() {
-      intervals.forEach((id) => window.clearInterval(id));
-      intervals.length = 0;
-      if (sonarTimer) {
-        window.clearTimeout(sonarTimer);
-        sonarTimer = 0;
-      }
-      if (melodyTimer) {
-        window.clearTimeout(melodyTimer);
-        melodyTimer = 0;
-      }
       timeouts.forEach((id) => window.clearTimeout(id));
       timeouts.clear();
-      live.forEach((node) => {
+      live.forEach((n) => {
         try {
-          node.stop();
+          n.stop();
         } catch {
           // already stopped
         }
       });
       live.clear();
-      padOscs.length = 0;
-      subOscs.length = 0;
       const audio = ctx;
       ctx = null;
       master = null;
-      reverbNode = null;
-      delayNode = null;
+      reverb = null;
+      delayL = null;
+      delayR = null;
+      subOsc = null;
+      subFifth = null;
       started = false;
-      sonarVoices = 0;
       void audio?.close();
     },
   };
