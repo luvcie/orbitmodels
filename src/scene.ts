@@ -1085,7 +1085,11 @@ export function createScene(
     // pulls back and grow when it pushes in, instead of staying a fixed pixel
     // size while the diagram changes around them. The home pose (depth 0)
     // keeps the design size of 1.
-    const textScale = clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
+    // Under reduced motion the text keeps its CSS size, like the rest of the
+    // page, so it never jumps with the zoom.
+    const textScale = motion.reduced
+      ? 1
+      : clampN(Math.pow(ZOOM_BASE, -motion.depth * 0.78), 0.55, Math.min(1.28, width >= 1360 ? 1.28 : 1.12));
 
     // Lens shift: off-axis projection that centres the diagram's bounding box
     // on the free stage. It is solved once for the home view and reused for
@@ -1105,6 +1109,10 @@ export function createScene(
     starFar.rotation.y = time * 0.0035;
     starMid.rotation.y = -time * 0.006;
     dust.rotation.z = time * 0.008;
+    // A slow twinkle: the two star shells breathe out of step.
+    starFar.rotation.x = Math.sin(time * 0.05) * 0.02;
+    (starFar.material as THREE.PointsMaterial).opacity = 0.68 + 0.14 * Math.sin(time * 0.9);
+    (starMid.material as THREE.PointsMaterial).opacity = 0.78 + 0.14 * Math.sin(time * 1.3 + 1.1);
 
     // core pulse
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.7);
@@ -1115,6 +1123,16 @@ export function createScene(
     coreHalo.rotation.z = time * 0.06;
     coreHalo2.rotation.z = -time * 0.04;
     (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+
+    // The core breathes with the clock and flares briefly when a station
+    // becomes active (a pinned station stays lit while it holds).
+    const sinceStation = pinStation !== null ? 0 : wrap01(time / ORBIT_PERIOD + 0.12) * PHASES.length;
+    const bloom = pinStation !== null ? 0.4 : Math.pow(1 - Math.min(1, sinceStation - Math.floor(sinceStation)), 2.2);
+    coreGlow.material.opacity += bloom * 0.16;
+    coreGlow.scale.setScalar(13 + pulse + bloom * 3.5);
+    coreHalo.material.opacity = 0.42 + bloom * 0.3;
+    coreHalo.scale.setScalar(1 + bloom * 0.12);
+    coreHalo2.material.opacity = 0.2 + bloom * 0.16;
 
     // orbit ring beads
     for (const ring of rings) {
