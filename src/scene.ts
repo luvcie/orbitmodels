@@ -120,17 +120,7 @@ function makeBrandTexture(
   };
 
   if (kind === 'openai') {
-    // Crisp luminous dark medallion ring + ivory OpenAI knot (reads vividly on dark space).
-    if (!isLandmark) {
-      ctx.beginPath();
-      ctx.arc(half, half, size * 0.37, 0, TAU);
-      ctx.fillStyle = 'rgba(10, 14, 24, 0.72)';
-      ctx.fill();
-      ctx.lineWidth = size * 0.015;
-      ctx.strokeStyle = 'rgba(245, 241, 230, 0.35)';
-      ctx.stroke();
-    }
-    drawSimpleIcon('openai', '#f5f1e6', isLandmark ? 0.6 : 0.56);
+    drawSimpleIcon('openai', '#f5f1e6', isLandmark ? 0.62 : 0.68);
   } else if (kind === 'claude') {
     const g = ctx.createRadialGradient(half, half, size * 0.04, half, half, size * 0.38);
     g.addColorStop(0, '#ffba91');
@@ -179,15 +169,8 @@ function makeBrandTexture(
     grad.addColorStop(1, '#6852e8');
     drawSimpleIcon('qwen', grad, 0.66);
   } else if (kind === 'grok') {
-    // Official xAI Grok black-hole singularity emblem on the dark satellite chassis.
-    ctx.beginPath();
-    ctx.roundRect(size * 0.14, size * 0.14, size * 0.72, size * 0.72, size * 0.16);
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.9)';
-    ctx.fill();
-    ctx.lineWidth = size * 0.016;
-    ctx.strokeStyle = 'rgba(215, 226, 248, 0.34)';
-    ctx.stroke();
-    drawSimpleIcon('grok', '#f5f6fa', 0.6);
+    // Official xAI Grok black-hole singularity emblem on a clean transparent background.
+    drawSimpleIcon('grok', '#f5f6fa', 0.68);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -897,7 +880,7 @@ export function createScene(
         depthTest: false,
       }),
     );
-    grokSprite.scale.setScalar(9.6);
+    grokSprite.scale.setScalar(8.6);
     grokSprite.position.set(0, 0.3, 0);
     grokSprite.renderOrder = 7;
     satellite.add(grokSprite);
