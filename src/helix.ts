@@ -1,11 +1,11 @@
 // Dual-View Solar-Helix Observatory:
 // 1) 'present' (default): Present-Moment Keplerian Solar Orrery (DjSadhu helical vortex):
 //    - Camera rides with present moment `t`, centered on the golden Frontier Core.
-//    - ONLY commercial labs that existed at date `t` appear, orbiting on individual
-//      inclined elliptical Keplerian tracks (Kepler's 1st, 2nd, and 3rd laws).
-//    - Smooth 48-point helical comet wakes trace backwards along each inclined ellipse
+//    - ONLY commercial labs that existed at date `t` appear, orbiting on gently
+//      inclined circular Keplerian tracks (Kepler's 3rd law speeds, exact radial distance).
+//    - Smooth 48-point helical comet wakes trace backwards along each inclined orbit
 //      while drifting downward along -Y behind the advancing Frontier Core.
-//    - Semi-major axis driven by Intelligence Index gap or Cost/Intelligence ($/pt).
+//    - Orbital radius driven by Intelligence Index gap or Cost/Intelligence ($/pt).
 // 2) 'full': Full 2012-2026 Ascending Corkscrew Helix:
 //    - Smooth constant-radius sinusoidal TubeGeometry spirals per lab orbiting cleanly
 //      around a smooth ascending golden frontier spine from 2012 to 2026, sliced cleanly
@@ -99,6 +99,7 @@ const SUN_Z = DEEPSEEK_CZ;
 
 const INNER_R = 26;
 const MAX_R = 102;
+const GUIDE_RADII = [26, 51, 76, 102] as const;
 const ORBIT_SEGS = 72;
 
 const WAKE_PTS = 48;
@@ -116,15 +117,15 @@ interface OrbitalElements {
 }
 
 const LAB_ORBITS: Record<LabId, OrbitalElements> = {
-  anthropic: { ecc: 0.03, inc:  0.04, node: 0.30, peri: 0.40, phase0: 0.35 },
-  openai:    { ecc: 0.04, inc: -0.07, node: 1.40, peri: 1.90, phase0: 2.20 },
-  google:    { ecc: 0.05, inc:  0.09, node: 2.60, peri: 3.10, phase0: 4.10 },
-  kimi:      { ecc: 0.07, inc: -0.11, node: 0.90, peri: 0.80, phase0: 5.20 },
-  deepseek:  { ecc: 0.09, inc:  0.14, node: 3.80, peri: 2.40, phase0: 1.25 },
-  qwen:      { ecc: 0.06, inc: -0.09, node: 4.90, peri: 4.20, phase0: 3.30 },
-  glm:       { ecc: 0.07, inc:  0.12, node: 5.50, peri: 5.00, phase0: 0.15 },
-  mistral:   { ecc: 0.08, inc: -0.15, node: 2.10, peri: 1.30, phase0: 4.75 },
-  xai:       { ecc: 0.11, inc:  0.19, node: 4.20, peri: 3.70, phase0: 1.45 },
+  anthropic: { ecc: 0, inc:  0.02,  node: 0.30, peri: 0.40, phase0: 0.35 },
+  openai:    { ecc: 0, inc: -0.035, node: 1.40, peri: 1.90, phase0: 2.20 },
+  google:    { ecc: 0, inc:  0.045, node: 2.60, peri: 3.10, phase0: 4.10 },
+  kimi:      { ecc: 0, inc: -0.055, node: 0.90, peri: 0.80, phase0: 5.20 },
+  deepseek:  { ecc: 0, inc:  0.07,  node: 3.80, peri: 2.40, phase0: 1.25 },
+  qwen:      { ecc: 0, inc: -0.045, node: 4.90, peri: 4.20, phase0: 3.30 },
+  glm:       { ecc: 0, inc:  0.06,  node: 5.50, peri: 5.00, phase0: 0.15 },
+  mistral:   { ecc: 0, inc: -0.075, node: 2.10, peri: 1.30, phase0: 4.75 },
+  xai:       { ecc: 0, inc:  0.095, node: 4.20, peri: 3.70, phase0: 1.45 },
 };
 
 function keplerPoint(
@@ -140,10 +141,13 @@ function keplerPoint(
   if (m > Math.PI) m -= TAU;
   else if (m < -Math.PI) m += TAU;
 
-  // Solve Kepler's equation M = E - e * sin(E) in 3 Newton steps
-  let E = m + e * Math.sin(m);
-  for (let k = 0; k < 3; k++) {
-    E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  // Solve Kepler's equation M = E - e * sin(E) in 3 Newton steps when eccentric
+  let E = m;
+  if (e !== 0) {
+    E = m + e * Math.sin(m);
+    for (let k = 0; k < 3; k++) {
+      E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+    }
   }
 
   const cosE = Math.cos(E);
@@ -323,26 +327,34 @@ export function createHelixLayer(
   // PART A: PRESENT-MOMENT KEPLERIAN SOLAR ORRERY (default view)
   // =========================================================================
 
-  // Single subtle horizontal ecliptic reference ring so tilted planes have a clean horizon
-  const eclipticSegs = 96;
-  const eclipticVerts = new Float32Array(eclipticSegs * 3);
-  for (let s = 0; s < eclipticSegs; s++) {
-    const a = (s / eclipticSegs) * TAU;
-    eclipticVerts[s * 3] = SUN_X + Math.cos(a) * MAX_R;
-    eclipticVerts[s * 3 + 1] = SUN_Y;
-    eclipticVerts[s * 3 + 2] = SUN_Z + Math.sin(a) * MAX_R;
+  // 4 clean subtle horizontal concentric guide rings for clear top-down radial reading
+  const ringVerts: number[] = [];
+  const ringSegs = 96;
+  for (const r of GUIDE_RADII) {
+    for (let s = 0; s < ringSegs; s++) {
+      const a0 = (s / ringSegs) * TAU;
+      const a1 = ((s + 1) / ringSegs) * TAU;
+      ringVerts.push(
+        SUN_X + Math.cos(a0) * r,
+        SUN_Y,
+        SUN_Z + Math.sin(a0) * r,
+        SUN_X + Math.cos(a1) * r,
+        SUN_Y,
+        SUN_Z + Math.sin(a1) * r,
+      );
+    }
   }
-  const eclipticGeo = new THREE.BufferGeometry();
-  eclipticGeo.setAttribute('position', new THREE.BufferAttribute(eclipticVerts, 3));
-  const eclipticMat = new THREE.LineBasicMaterial({
+  const guideGeo = new THREE.BufferGeometry();
+  guideGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringVerts, 3));
+  const guideMat = new THREE.LineBasicMaterial({
     color: '#95add8',
     transparent: true,
-    opacity: 0.07,
+    opacity: 0.13,
     depthWrite: false,
   });
-  const eclipticRing = new THREE.LineLoop(eclipticGeo, eclipticMat);
-  eclipticRing.renderOrder = 1;
-  presentGroup.add(eclipticRing);
+  const guideRings = new THREE.LineSegments(guideGeo, guideMat);
+  guideRings.renderOrder = 1;
+  presentGroup.add(guideRings);
 
   const sunWake = createRibbonTrail(WAKE_PTS, 2);
   const sunForwardRay = createRibbonTrail(18, 2);
@@ -398,7 +410,7 @@ export function createHelixLayer(
     const orbitMat = new THREE.LineBasicMaterial({
       color: lab.color,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.36,
       depthWrite: false,
     });
     const orbitLine = new THREE.LineLoop(orbitGeo, orbitMat);
@@ -795,20 +807,23 @@ export function createHelixLayer(
         const isSelected = info.release.id === state.selectedId;
         const dimmed = state.soloLab !== null && state.soloLab !== id;
 
-        if (Math.abs(entry.currentR - entry.orbitBuiltR) > 0.03) {
-          const buf = entry.orbitPos;
-          for (let s = 0; s < ORBIT_SEGS; s++) {
-            const sampleM = (s / ORBIT_SEGS) * TAU;
-            keplerPoint(entry.currentR, orb.ecc, sampleM, orb.inc, orb.node, orb.peri, tmpPt);
-            buf[s * 3] = tmpPt.x;
-            buf[s * 3 + 1] = tmpPt.y;
-            buf[s * 3 + 2] = tmpPt.z;
+        const showOrbit = isSelected || state.soloLab === id;
+        entry.orbitLine.visible = showOrbit;
+        if (showOrbit) {
+          if (Math.abs(entry.currentR - entry.orbitBuiltR) > 0.03) {
+            const buf = entry.orbitPos;
+            for (let s = 0; s < ORBIT_SEGS; s++) {
+              const sampleM = (s / ORBIT_SEGS) * TAU;
+              keplerPoint(entry.currentR, orb.ecc, sampleM, orb.inc, orb.node, orb.peri, tmpPt);
+              buf[s * 3] = tmpPt.x;
+              buf[s * 3 + 1] = tmpPt.y;
+              buf[s * 3 + 2] = tmpPt.z;
+            }
+            entry.orbitGeo.attributes.position.needsUpdate = true;
+            entry.orbitBuiltR = entry.currentR;
           }
-          entry.orbitGeo.attributes.position.needsUpdate = true;
-          entry.orbitBuiltR = entry.currentR;
+          entry.orbitMat.opacity = 0.36;
         }
-        entry.orbitLine.visible = true;
-        entry.orbitMat.opacity = dimmed ? 0.05 : isSelected ? 0.44 : 0.22;
 
         entry.sprite.visible = true;
         entry.sprite.position.set(entry.pos.x, entry.pos.y, entry.pos.z);
@@ -926,8 +941,8 @@ export function createHelixLayer(
       return best;
     },
     dispose() {
-      eclipticGeo.dispose();
-      eclipticMat.dispose();
+      guideGeo.dispose();
+      guideMat.dispose();
       sunWake.geo.dispose();
       sunWake.mat.dispose();
       sunWake.lineGeo.dispose();
