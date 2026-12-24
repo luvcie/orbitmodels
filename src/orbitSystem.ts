@@ -611,7 +611,7 @@ export function cameraPose(_time: number, motion: MotionState, vp: CameraViewpor
   const se = Math.sin(elev);
 
   const tx = FIT_CENTER_X + cy * motion.panX - sy * motion.panY;
-  const ty = motion.mode === 'helix' ? 4.0 : 1.2;
+  const ty = 1.2;
   const tz = FIT_CENTER_Z - sy * motion.panX - cy * motion.panY;
 
   motion.worldPerPx = dist / focal;

@@ -5,8 +5,19 @@
 import * as THREE from 'three';
 import icons from './generated/icons.json';
 import type { MotionState } from './motion';
-import { TIMED_RELEASES, type TimedRelease } from './data/releases';
-import { createHelixLayer, type BrandIconKind, type HelixState } from './helix';
+import {
+  LAB_ORDER,
+  TIMED_RELEASES,
+  frontierIndexAt,
+  type LabId,
+  type TimedRelease,
+} from './data/releases';
+import {
+  createHelixLayer,
+  type ActiveHelixModel,
+  type BrandIconKind,
+  type HelixState,
+} from './helix';
 import {
   CAMERA_FOV,
   DEEPSEEK_CX,
@@ -344,6 +355,7 @@ export interface SceneHandle {
   setPinWorld(pos: Vec3 | null): void;
   helixState(): HelixState;
   setHelixState(patch: Partial<HelixState>): void;
+  helixActiveModels(): ReadonlyArray<ActiveHelixModel>;
   debugStage(): StageDebug;
   qwenTagRects(): Array<{
     label: string;
@@ -368,6 +380,7 @@ export function createScene(
     onSelect: (id: BodyId | null) => void;
     onStation: (index: number) => void;
     onHelixSelect?: (release: TimedRelease) => void;
+    onHelixCoreHover?: (hovering: boolean) => void;
   },
 ): SceneHandle {
   const renderer = new THREE.WebGLRenderer({
@@ -678,6 +691,7 @@ export function createScene(
     t: 1,
     selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
     soloLab: null,
+    lens: 'intelligence',
   };
 
   const landmarkSprites: Array<{ stationIndex: number; sprite: THREE.Sprite; baseScale: number; kind: string }> = [];
@@ -1357,36 +1371,48 @@ export function createScene(
     });
   });
 
-  // 3D-anchored year labels, Intelligence Index scale ticks, and landmark milestone signposts (Helix mode)
-  const helixYearEls = helixLayer.yearAnchors().map((yr) => {
-    const el = document.createElement('div');
-    el.className = 'label-year';
-    el.textContent = yr.label;
-    labelLayer.appendChild(el);
-    return { label: yr.label, el };
-  });
-
-  const helixScaleEls = helixLayer.scaleAnchors().map((sc) => {
-    const el = document.createElement('div');
-    el.className = 'label-scale';
-    el.textContent = sc.label;
-    labelLayer.appendChild(el);
-    return { label: sc.label, el };
-  });
-
-  const helixMilestoneEls = new Map<string, HTMLButtonElement>();
-  for (const rel of TIMED_RELEASES) {
+  // 3D-anchored active model labels (Helix mode: one reusable button per lab, clickable)
+  const helixModelEls = new Map<
+    LabId,
+    {
+      el: HTMLButtonElement;
+      nameEl: HTMLSpanElement;
+      metricEl: HTMLSpanElement;
+      release: TimedRelease | null;
+      lastKey: string;
+    }
+  >();
+  for (const lab of LAB_ORDER) {
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = 'label-milestone';
-    el.textContent = rel.shortLabel ?? rel.model;
+    el.className = 'label-helix-model';
+    el.dataset.lab = lab;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'hm-name';
+    const metricEl = document.createElement('span');
+    metricEl.className = 'hm-metric';
+    el.append(nameEl, metricEl);
+    const entry = { el, nameEl, metricEl, release: null as TimedRelease | null, lastKey: '' };
     el.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      hooks.onHelixSelect?.(rel);
+      if (entry.release) hooks.onHelixSelect?.(entry.release);
     });
     labelLayer.appendChild(el);
-    helixMilestoneEls.set(rel.id, el);
+    helixModelEls.set(lab, entry);
   }
+
+  // Whisper-clean 3D-anchored label right under the golden Frontier Core (Helix mode only)
+  const helixCoreLabel = document.createElement('div');
+  helixCoreLabel.className = 'label-helix-core';
+  const helixCoreTitle = document.createElement('span');
+  helixCoreTitle.className = 'hc-title';
+  helixCoreTitle.textContent = 'FRONTIER';
+  const helixCoreScore = document.createElement('span');
+  helixCoreScore.className = 'hc-score';
+  helixCoreLabel.append(helixCoreTitle, helixCoreScore);
+  labelLayer.appendChild(helixCoreLabel);
+  let lastCoreScoreText = '';
+  let helixCoreHovered = false;
 
   // ---------------------------------------------------------------------------
   // Stage & Resize
@@ -1584,25 +1610,35 @@ export function createScene(
       meteorMat.opacity = 0;
     }
 
-    // ---- Solar core subtle breathing & rotation (glides cleanly between Cycle hub & Helix wavefront)
+    // ---- Solar core subtle breathing, growth with Frontier Index, and starfield flight
     const isHelix = motion.mode === 'helix';
     cycleGroup.visible = !isHelix;
-    const coreTarget = isHelix ? helixLayer.corePositionAt(helixState.t) : { x: HUB_X, y: 1.2, z: HUB_Z };
+    const coreTarget = isHelix ? helixLayer.corePosition() : { x: HUB_X, y: 1.2, z: HUB_Z };
     const coreLerp = motion.reduced ? 1 : 1 - Math.exp(-dt * 11);
     coreGroup.position.x += (coreTarget.x - coreGroup.position.x) * coreLerp;
     coreGroup.position.y += (coreTarget.y - coreGroup.position.y) * coreLerp;
     coreGroup.position.z += (coreTarget.z - coreGroup.position.z) * coreLerp;
 
+    const starTargetMidY = isHelix ? -(helixState.t - 0.5) * 140 : 0;
+    const starTargetFarY = isHelix ? -(helixState.t - 0.5) * 55 : 0;
+    const starLerp = motion.reduced ? 1 : 1 - Math.exp(-dt * 6);
+    starMid.points.position.y += (starTargetMidY - starMid.points.position.y) * starLerp;
+    starFar.points.position.y += (starTargetFarY - starFar.points.position.y) * starLerp;
+
+    const frontierFrac = isHelix ? clampN((frontierIndexAt(helixState.t) - 16) / 48.8, 0, 1) : 0.45;
+    const targetSunScale = isHelix ? 0.62 + frontierFrac * 0.76 : 1.0;
+    sunOrb.scale.setScalar(sunOrb.scale.x + (targetSunScale - sunOrb.scale.x) * coreLerp);
+
     const corePulse = 0.5 + 0.5 * Math.sin(time * 1.1);
     sunMat.uniforms.uTime.value = time;
     sunOrb.rotation.y = time * 0.14;
-    coreGlow.material.opacity = (isHelix ? 0.88 : 0.78) + corePulse * 0.12;
-    coreGlow.scale.setScalar((isHelix ? 34 : 27) + corePulse * 3.0);
+    coreGlow.material.opacity = (isHelix ? 0.62 + frontierFrac * 0.34 : 0.78) + corePulse * 0.08;
+    coreGlow.scale.setScalar((isHelix ? 18 + frontierFrac * 26 : 27) + corePulse * 3.0);
     coreCoronaRing.visible = !isHelix;
     coreCoronaRing.rotation.z = time * 0.12;
     coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
 
-    helixLayer.update(helixState, time, isHelix, camera);
+    helixLayer.update(helixState, time, dt, isHelix, camera);
 
     const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
       if (el.dataset._tf !== xform) {
@@ -1616,91 +1652,148 @@ export function createScene(
     };
 
     if (isHelix) {
-      const anchors = helixLayer.yearAnchors();
-      const headOn =
-        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - Math.PI / 2)) < 0.28 ||
-        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - (Math.PI * 3) / 2)) < 0.28;
-      const dockCutoffY = height - (narrow ? 168 : 178);
-      const cardCutoffX = narrow ? width - 16 : width - 332;
+      const activeModels = helixLayer.activeModels(helixState);
+      const seenLabs = new Set<LabId>();
+      const dockCutoffY = height - (narrow ? 150 : 164);
 
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        const proj = project3D(a.pos, pose.homeDist);
-        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY && proj.sy > 72;
-        const op = !clear ? '0' : a.t <= helixState.t + 0.02 ? '0.62' : '0.2';
+      // Update Frontier Core 3D-anchored label right under the golden solar orb
+      let peakIdx = frontierIndexAt(helixState.t);
+      if (activeModels.length) {
+        peakIdx = Math.max(...activeModels.map((m) => m.release.index));
+      }
+      const coreScoreText = `IDX ${peakIdx.toFixed(1)}`;
+      if (coreScoreText !== lastCoreScoreText) {
+        lastCoreScoreText = coreScoreText;
+        helixCoreScore.textContent = coreScoreText;
+      }
+      const coreProj = project3D(coreTarget, pose.homeDist);
+      const coreScale = clampN(coreProj.scale, 0.75, 1.3);
+      const coreYOff = (21 + frontierFrac * 9) * coreScale;
+      const coreY = coreProj.sy + coreYOff;
+      const coreClear = coreProj.onScreen && coreY > 48 && coreY < dockCutoffY;
+      setLayerStyle(
+        helixCoreLabel,
+        `translate3d(${coreProj.sx.toFixed(1)}px, ${coreY.toFixed(1)}px, 0) translate(-50%, 0) scale(${coreScale.toFixed(3)})`,
+        coreClear ? '0.92' : '0',
+      );
+
+      // Track placed label boxes so tilted 3D views never stack labels on top of each other
+      const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
+      if (coreClear) {
+        placedBoxes.push({
+          l: coreProj.sx - 34 * coreScale,
+          r: coreProj.sx + 34 * coreScale,
+          t: coreY - 2,
+          b: coreY + 26 * coreScale,
+        });
+      }
+
+      // Sort priority: selected model first, then nearest to camera
+      const projectedModels = activeModels.map((m) => ({
+        m,
+        proj: project3D(m.pos, pose.homeDist),
+      }));
+      projectedModels.sort((a, b) => {
+        if (a.m.isSelected !== b.m.isSelected) return a.m.isSelected ? -1 : 1;
+        return a.proj.ndcZ - b.proj.ndcZ;
+      });
+
+      for (const { m, proj } of projectedModels) {
+        const entry = helixModelEls.get(m.lab);
+        if (!entry) continue;
+        seenLabs.add(m.lab);
+        entry.release = m.release;
+        const displayName = m.release.shortLabel && m.release.model.length > 15 ? m.release.shortLabel : m.release.model;
+        const textKey = `${m.release.id}|${displayName}|${m.metricText}`;
+        if (entry.lastKey !== textKey) {
+          entry.lastKey = textKey;
+          entry.nameEl.textContent = displayName;
+          entry.metricEl.textContent = m.metricText;
+        }
+        entry.el.classList.toggle('is-selected', m.isSelected);
+        entry.el.classList.toggle('is-dim', m.dimmed);
+        const s = clampN(proj.scale, 0.72, 1.32);
+        const yOff = (m.isSelected ? 27 : 21) * s;
+        const wEst = Math.max(66, displayName.length * 7.2 + 12) * s;
+        const hEst = 33 * s;
+
+        const collidesAt = (cx: number, topY: number) =>
+          placedBoxes.some(
+            (p) =>
+              cx - wEst / 2 < p.r + 4 &&
+              cx + wEst / 2 > p.l - 4 &&
+              topY < p.b + 3 &&
+              topY + hEst > p.t - 3,
+          );
+
+        // Prefer cleanly below the emblem; if near bottom dock or crowded, flip above or nudge
+        let finalY = proj.sy + yOff;
+        if (finalY + hEst > dockCutoffY || collidesAt(proj.sx, finalY)) {
+          const aboveY = proj.sy - yOff - hEst + 4;
+          const lowerY = finalY + 26 * s;
+          if (aboveY > 54 && !collidesAt(proj.sx, aboveY)) {
+            finalY = aboveY;
+          } else if (lowerY + hEst < dockCutoffY && !collidesAt(proj.sx, lowerY)) {
+            finalY = lowerY;
+          } else if (aboveY > 48) {
+            finalY = aboveY;
+          }
+        }
+
+        const clear =
+          proj.onScreen &&
+          finalY > 48 &&
+          finalY + hEst < dockCutoffY + 12 &&
+          proj.sx > 24 &&
+          proj.sx < width - 24;
+        if (clear) {
+          placedBoxes.push({
+            l: proj.sx - wEst / 2,
+            r: proj.sx + wEst / 2,
+            t: finalY,
+            b: finalY + hEst,
+          });
+        }
+        const op = !clear ? '0' : m.dimmed ? '0.26' : m.isSelected ? '1' : '0.92';
         setLayerStyle(
-          helixYearEls[i].el,
-          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`,
+          entry.el,
+          `translate3d(${proj.sx.toFixed(1)}px, ${finalY.toFixed(1)}px, 0) translate(-50%, 0) scale(${s.toFixed(3)})`,
           op,
         );
+        entry.el.style.pointerEvents = clear ? 'auto' : 'none';
       }
 
-      const scaleAnchors = helixLayer.scaleAnchors();
-      for (let i = 0; i < scaleAnchors.length; i++) {
-        const sc = scaleAnchors[i];
-        const proj = project3D(sc.pos, pose.homeDist);
-        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY && proj.sy > 78 && proj.sx > 34;
-        setLayerStyle(
-          helixScaleEls[i].el,
-          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-100%, -50%)`,
-          clear ? '0.46' : '0',
-        );
-      }
-
-      // Sparse, non-overlapping 3D milestone signpost labels (selected milestone always wins priority)
-      const msAnchors = helixLayer.milestoneAnchors(helixState);
-      const activeIds = new Set<string>();
-      const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
-      const sorted = [...msAnchors].sort((a, b) => Number(b.isSelected) - Number(a.isSelected));
-
-      for (const m of sorted) {
-        const el = helixMilestoneEls.get(m.id);
-        if (!el) continue;
-        const proj = project3D(m.pos, pose.homeDist);
-        const wEst = Math.max(54, m.text.length * 7.2 + 16);
-        const hEst = 22;
-        const box = {
-          l: proj.sx - wEst / 2,
-          r: proj.sx + wEst / 2,
-          t: proj.sy - hEst / 2,
-          b: proj.sy + hEst / 2,
-        };
-        const collides = placedBoxes.some(
-          (p) => box.l < p.r + 8 && box.r > p.l - 8 && box.t < p.b + 6 && box.b > p.t - 6,
-        );
-        const inSafeZone =
-          proj.onScreen &&
-          proj.sy > 76 &&
-          proj.sy < dockCutoffY &&
-          proj.sx > 48 &&
-          (m.isSelected || proj.sx < cardCutoffX);
-
-        if (inSafeZone && (!collides || m.isSelected)) {
-          placedBoxes.push(box);
-          activeIds.add(m.id);
-          el.classList.toggle('is-selected', m.isSelected);
-          setLayerStyle(
-            el,
-            `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -100%)`,
-            m.isSelected ? '1' : '0.82',
-          );
-          el.style.pointerEvents = 'auto';
-        }
-      }
-
-      for (const [id, el] of helixMilestoneEls) {
-        if (!activeIds.has(id)) {
-          setLayerStyle(el, el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
-          el.style.pointerEvents = 'none';
+      for (const [lab, entry] of helixModelEls) {
+        if (!seenLabs.has(lab)) {
+          entry.release = null;
+          setLayerStyle(entry.el, entry.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
+          entry.el.style.pointerEvents = 'none';
         }
       }
 
       renderer.render(scene, camera);
+
+      // Hover check on the golden Frontier Core in Helix mode
+      const overCore =
+        !motion.dragging &&
+        motion.pointerX >= 0 &&
+        motion.pointerY >= 0 &&
+        coreProj.onScreen &&
+        Math.hypot(motion.pointerX - coreProj.sx, motion.pointerY - coreProj.sy) <
+          (18 + frontierFrac * 10) * clampN(coreProj.scale, 0.75, 1.3);
+      if (overCore !== helixCoreHovered) {
+        helixCoreHovered = overCore;
+        hooks.onHelixCoreHover?.(overCore);
+      }
+
       if (hoveredId !== null) {
         hoveredId = null;
         setHover(null);
       }
       return;
+    } else if (helixCoreHovered) {
+      helixCoreHovered = false;
+      hooks.onHelixCoreHover?.(false);
     }
 
     // ---- DeepSeek live comet + multi-stream plasma tail
@@ -1950,7 +2043,7 @@ export function createScene(
   const onClick = (ev: PointerEvent) => {
     if (motion.dragging || motion.dragMoved > 5) return;
     if (motion.mode === 'helix') {
-      const hit = helixLayer.pickMilestone(
+      const hit = helixLayer.pickActive(
         ev.clientX,
         ev.clientY,
         camera,
@@ -2045,6 +2138,7 @@ export function createScene(
     setHelixState: (patch: Partial<HelixState>) => {
       Object.assign(helixState, patch);
     },
+    helixActiveModels: () => helixLayer.activeModels(helixState),
     qwenTagRects: () =>
       qwenTagEntries.map((t) => {
         const b = t.el.getBoundingClientRect();

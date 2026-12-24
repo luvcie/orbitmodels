@@ -7,8 +7,15 @@ import { createScene } from './scene';
 import { createOrbit, type CameraTarget } from './orbit';
 import { createSound } from './audio';
 import { BODIES, phaseIndex, type BodyId } from './orbitSystem';
-import { TIMED_RELEASES, type LabId, type TimedRelease } from './data/releases';
-import { createHelixUi, type HelixCamPreset } from './helixUi';
+import {
+  TIMED_RELEASES,
+  labActiveReleaseAt,
+  labFirstRelease,
+  type LabId,
+  type TimedRelease,
+} from './data/releases';
+import type { HelixLens } from './helix';
+import { createHelixUi } from './helixUi';
 
 const app = document.getElementById('app')!;
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -22,28 +29,48 @@ const helixUiRoot = document.getElementById('helix-ui')!;
 const motion = createMotionState();
 const sound = createSound();
 
-const HELIX_CAM_PRESETS: Record<HelixCamPreset, CameraTarget> = {
-  headon: { yaw: Math.PI / 2, elev: 0.05, depth: -0.1, panX: 0, panY: 0 },
-  vortex: { yaw: -0.44, elev: 0.2, depth: 0.05, panX: 18, panY: -2 },
-  side: { yaw: 0, elev: 0.04, depth: 0.03, panX: 16, panY: 0 },
-};
+function helixHomePose(): CameraTarget {
+  const narrow = window.innerWidth <= 900;
+  return narrow
+    ? { yaw: 0.08, elev: 1.05, depth: 0.1, panX: 0, panY: -12 }
+    : { yaw: 0.08, elev: 1.05, depth: 0.05, panX: 34, panY: -22 };
+}
 
 let hovered: BodyId | null = null;
 let frozenPhase = false;
 let railLock = 0;
 let lastPhase = -1;
 let pinnedNow: number | null = null;
-let activeHelixPreset: HelixCamPreset | null = 'vortex';
 let lastFrameNow = performance.now();
 
 // ------------------------------------------------------------ tooltip
-let tipFor: BodyId | null = null;
+let tipFor: BodyId | 'helix-core' | null = null;
 function placeTip(x: number, y: number) {
   const tw = tip.offsetWidth;
   const th = tip.offsetHeight;
   const tx = Math.min(window.innerWidth - tw - 12, Math.max(12, x + 16));
   const ty = Math.min(window.innerHeight - th - 12, Math.max(12, y + 16));
   tip.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+}
+
+function setHelixCoreTip(on: boolean) {
+  if (!on) {
+    if (tipFor === 'helix-core') {
+      tipFor = null;
+      app.classList.remove('is-hovering');
+      tip.classList.remove('is-visible');
+    }
+    return;
+  }
+  app.classList.add('is-hovering');
+  if (tipFor !== 'helix-core') {
+    tipFor = 'helix-core';
+    tip.style.setProperty('--tip-accent', '#f2b35f');
+    tip.innerHTML =
+      '<strong>Frontier Core</strong>Highest Intelligence Index achieved at this moment, climbing toward AGI &amp; ASI.';
+  }
+  placeTip(motion.pointerX, motion.pointerY);
+  tip.classList.add('is-visible');
 }
 
 function setHoverState(id: BodyId | null) {
@@ -79,18 +106,13 @@ function pinPhase(index: number) {
 
 const orbit = createOrbit(motion);
 
-function nearestRelease(t: number, soloLab: LabId | null): TimedRelease {
+function latestReleaseAt(t: number, soloLab: LabId | null): TimedRelease {
   const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
-  let best = pool[0] ?? TIMED_RELEASES[0];
-  let bestD = Infinity;
+  let best: TimedRelease | null = null;
   for (const r of pool) {
-    const d = Math.abs(r.t - t);
-    if (d < bestD) {
-      bestD = d;
-      best = r;
-    }
+    if (r.t <= t + 0.005) best = r;
   }
-  return best;
+  return best ?? pool[0] ?? TIMED_RELEASES[0];
 }
 
 // ------------------------------------------------------------ scene
@@ -101,10 +123,6 @@ const scene = createScene(canvas, motion, {
     orbit.step(now);
 
     if (motion.mode === 'helix') {
-      if (motion.dragging && activeHelixPreset !== null) {
-        activeHelixPreset = null;
-        helixUi.sync(scene.helixState(), null);
-      }
       if (helixUi.isPlaying() && !motion.paused) {
         const cur = scene.helixState();
         let nextT = cur.t + dt * 0.085;
@@ -112,9 +130,9 @@ const scene = createScene(canvas, motion, {
           nextT = 1;
           helixUi.setPlaying(false);
         }
-        const nearest = nearestRelease(nextT, cur.soloLab);
-        scene.setHelixState({ t: nextT, selectedId: nearest.id });
-        helixUi.sync(scene.helixState(), activeHelixPreset);
+        const latest = latestReleaseAt(nextT, cur.soloLab);
+        scene.setHelixState({ t: nextT, selectedId: latest.id });
+        helixUi.sync(scene.helixState());
       }
       return;
     }
@@ -162,7 +180,10 @@ const scene = createScene(canvas, motion, {
     sound.chime(Math.max(0, idx));
     scene.setHelixState({ selectedId: release.id });
     helixUi.setCardOpen(true);
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    helixUi.sync(scene.helixState());
+  },
+  onHelixCoreHover(on) {
+    setHelixCoreTip(on);
   },
 });
 
@@ -175,7 +196,7 @@ function stepHelixMilestone(delta: -1 | 1) {
   if (!next) return;
   scene.setHelixState({ t: next.t, selectedId: next.id });
   helixUi.setCardOpen(true);
-  helixUi.sync(scene.helixState(), activeHelixPreset);
+  helixUi.sync(scene.helixState());
   void sound.start();
   syncSoundUi();
   sound.chime(TIMED_RELEASES.indexOf(next));
@@ -186,12 +207,12 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onScrub(t, nearest) {
     helixUi.setPlaying(false);
     scene.setHelixState({ t, selectedId: nearest.id });
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    helixUi.sync(scene.helixState());
   },
   onSelectRelease(release) {
     helixUi.setPlaying(false);
     scene.setHelixState({ t: release.t, selectedId: release.id });
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    helixUi.sync(scene.helixState());
     void sound.start();
     syncSoundUi();
     sound.chime(TIMED_RELEASES.indexOf(release));
@@ -199,28 +220,49 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onStepRelease(delta) {
     stepHelixMilestone(delta);
   },
-  onToggleSolo(lab) {
+  onClickLab(lab: LabId) {
+    helixUi.setPlaying(false);
     const cur = scene.helixState();
-    const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
-    const nextSel = lab && sel && sel.lab !== lab ? nearestRelease(cur.t, lab).id : cur.selectedId;
-    scene.setHelixState({ soloLab: lab, selectedId: nextSel });
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    const activeRel = labActiveReleaseAt(lab, cur.t);
+    if (!activeRel) {
+      // Lab did not exist yet at date t: jump straight to its first release!
+      const first = labFirstRelease(lab);
+      if (!first) return;
+      scene.setHelixState({ t: first.t, selectedId: first.id, soloLab: null });
+      helixUi.setCardOpen(true);
+      helixUi.sync(scene.helixState());
+      void sound.start();
+      syncSoundUi();
+      sound.chime(TIMED_RELEASES.indexOf(first));
+      return;
+    }
+    if (cur.soloLab === lab) {
+      scene.setHelixState({ soloLab: null });
+    } else if (cur.selectedId === activeRel.id) {
+      scene.setHelixState({ soloLab: lab });
+    } else {
+      scene.setHelixState({ selectedId: activeRel.id, soloLab: null });
+      helixUi.setCardOpen(true);
+      void sound.start();
+      syncSoundUi();
+      sound.chime(TIMED_RELEASES.indexOf(activeRel));
+    }
+    helixUi.sync(scene.helixState());
   },
-  onCameraPreset(preset: HelixCamPreset) {
-    activeHelixPreset = preset;
-    orbit.flyTo(HELIX_CAM_PRESETS[preset], 560);
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+  onChangeLens(lens: HelixLens) {
+    scene.setHelixState({ lens });
+    helixUi.sync(scene.helixState());
   },
   onTogglePlay(on) {
     if (on && scene.helixState().t >= 0.99) {
-      const first = nearestRelease(0.015, scene.helixState().soloLab);
+      const first = latestReleaseAt(0.015, scene.helixState().soloLab);
       scene.setHelixState({ t: 0.015, selectedId: first.id });
     }
     if (on && motion.paused) {
       motion.paused = false;
       syncPauseUi();
     }
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    helixUi.sync(scene.helixState());
   },
 });
 
@@ -237,10 +279,10 @@ function setMode(next: 'cycle' | 'helix', instant = motion.reduced) {
 
   if (isHelix) {
     setHoverState(null);
-    activeHelixPreset = 'vortex';
-    orbit.setHomePose(HELIX_CAM_PRESETS.vortex);
-    orbit.flyTo(HELIX_CAM_PRESETS.vortex, 720, instant);
-    helixUi.sync(scene.helixState(), activeHelixPreset);
+    const home = helixHomePose();
+    orbit.setHomePose(home);
+    orbit.flyTo(home, 680, instant);
+    helixUi.sync(scene.helixState());
     requestAnimationFrame(() => helixUi.redraw());
   } else {
     helixUi.setPlaying(false);
@@ -265,7 +307,7 @@ window.addEventListener(
   (ev) => {
     motion.pointerX = ev.clientX;
     motion.pointerY = ev.clientY;
-    if (hovered) placeTip(ev.clientX, ev.clientY);
+    if (hovered || tipFor === 'helix-core') placeTip(ev.clientX, ev.clientY);
   },
   { passive: true },
 );
@@ -328,6 +370,7 @@ if (window.location.hash === '#helix') {
   scene,
   orbit,
   setMode,
+  syncHelix: () => helixUi.sync(scene.helixState()),
   get mode() {
     return motion.mode;
   },

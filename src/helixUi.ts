@@ -1,30 +1,43 @@
-// Helix Research Mode UI: plain-English camera presets, 1-line visual key,
-// step-by-step Prev/Next milestone navigation, legible Y-axis scaling chart
-// with hover tooltips, 9-lab spotlight legend, and permanent-link research card.
+// Helix Research Mode UI: plain-English Intelligence vs. Cost/Intelligence lens toggle,
+// step-by-step Prev/Next milestone navigation, dual-mode bottom chart (scaling curve
+// or 100x+ log-scale cost collapse) with hover tooltips, clickable 9-lab legend,
+// and permanent-link research card.
 import {
   LABS,
   LAB_ORDER,
   TIMED_RELEASES,
   YEAR_TICKS,
+  activeReleasesAt,
+  costPerIndex,
+  formatBlendedPrice,
+  formatCostPerPt,
   formatIsoDate,
   frontierIndexAt,
+  labActiveReleaseAt,
+  leaderCostPerIndexAt,
+  minCostPerIndexAt,
   openIndexAt,
   tToDateLabel,
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixState } from './helix';
-
-export type HelixCamPreset = 'vortex' | 'side' | 'headon';
+import type { HelixLens, HelixState } from './helix';
 
 export interface HelixUiHandle {
-  sync(state: HelixState, activePreset: HelixCamPreset | null): void;
+  sync(state: HelixState): void;
   setPlaying(on: boolean): void;
   isPlaying(): boolean;
   setCardOpen(open: boolean): void;
   redraw(): void;
   dispose(): void;
 }
+
+const LENS_SUBTITLE: Record<HelixLens, string> = {
+  intelligence: 'Closer to core = higher Intelligence Index · Tilt in 3D to see helical wakes',
+  cost: 'Closer to core = lower $/Intelligence (best value) · Tilt in 3D to see helical wakes',
+};
+
+const BASELINE_COST_PT = costPerIndex(TIMED_RELEASES[0]); // GPT-4 Mar 2023 (~$2.34/pt)
 
 export function createHelixUi(
   root: HTMLElement,
@@ -33,22 +46,18 @@ export function createHelixUi(
     onScrub(t: number, nearest: TimedRelease): void;
     onSelectRelease(release: TimedRelease): void;
     onStepRelease(delta: -1 | 1): void;
-    onToggleSolo(lab: LabId | null): void;
-    onCameraPreset(preset: HelixCamPreset): void;
+    onClickLab(lab: LabId): void;
+    onChangeLens(lens: HelixLens): void;
     onTogglePlay(playing: boolean): void;
   },
 ): HelixUiHandle {
   root.innerHTML = `
     <div class="helix-toolbar">
-      <div class="helix-group" role="group" aria-label="Helix camera angle">
-        <button type="button" class="helix-pill is-active" data-cam="vortex">3D Helix</button>
-        <button type="button" class="helix-pill" data-cam="side">Scaling Curve</button>
-        <button type="button" class="helix-pill" data-cam="headon">SOTA Bullseye</button>
+      <div class="helix-group" role="group" aria-label="Orbital radius lens">
+        <button type="button" class="helix-pill is-active" data-lens="intelligence" aria-pressed="true">Intelligence</button>
+        <button type="button" class="helix-pill" data-lens="cost" aria-pressed="false">Cost / Intelligence</button>
       </div>
-      <div class="helix-key" aria-hidden="true">
-        <span>Up: Intelligence Index</span>
-        <span>Closer to gold core = closer to #1 SOTA</span>
-      </div>
+      <div class="helix-subtitle" id="helix-subtitle">${LENS_SUBTITLE[initial.lens]}</div>
     </div>
 
     <aside class="helix-card" id="helix-card" aria-label="Selected model research card"></aside>
@@ -71,19 +80,17 @@ export function createHelixUi(
         <div class="helix-readout" id="helix-readout"></div>
       </div>
       <div class="helix-curve-wrap" id="helix-curve-wrap">
-        <canvas id="helix-curve" aria-label="Intelligence Index scaling curve from 2023 to 2026"></canvas>
+        <canvas id="helix-curve" aria-label="AI capability and cost timeline from 2023 to 2026"></canvas>
         <div class="helix-hover-tip" id="helix-hover-tip" aria-hidden="true"></div>
       </div>
       <div class="helix-legend-row">
         <div class="helix-legend" id="helix-legend"></div>
-        <div class="helix-curve-key" aria-hidden="true">
-          <span class="ck-gold"><i></i>Frontier</span>
-          <span class="ck-teal"><i></i>Open weights</span>
-        </div>
+        <div class="helix-curve-key" id="helix-curve-key" aria-hidden="true"></div>
       </div>
     </section>
   `;
 
+  const subtitleEl = root.querySelector<HTMLElement>('#helix-subtitle')!;
   const cardEl = root.querySelector<HTMLElement>('#helix-card')!;
   const reopenBtn = root.querySelector<HTMLButtonElement>('#helix-card-reopen')!;
   const playBtn = root.querySelector<HTMLButtonElement>('#helix-play')!;
@@ -97,33 +104,35 @@ export function createHelixUi(
   const curveCanvas = root.querySelector<HTMLCanvasElement>('#helix-curve')!;
   const hoverTipEl = root.querySelector<HTMLElement>('#helix-hover-tip')!;
   const legendEl = root.querySelector<HTMLElement>('#helix-legend')!;
-  const camBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-cam]')];
+  const curveKeyEl = root.querySelector<HTMLElement>('#helix-curve-key')!;
+  const lensBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-lens]')];
 
   const ctx = curveCanvas.getContext('2d')!;
   let state: HelixState = { ...initial };
   let playing = false;
   let lastCardKey = '';
+  let lastLegendKey = '';
+  let lastCurveKeyLens: HelixLens | '' = '';
   let hoveredReleaseId: string | null = null;
 
-  const PAD_L = 34;
+  const PAD_L = 40;
   const PAD_R = 12;
   const PAD_T = 10;
   const PAD_B = 18;
   const SCORE_MIN = 10;
   const SCORE_SPAN = 58;
+  const LOG_COST_MIN = -2.32; // ~$0.0048/pt
+  const LOG_COST_MAX = 0.56; // ~$3.63/pt
+  const LOG_COST_SPAN = LOG_COST_MAX - LOG_COST_MIN;
 
   const nearestReleaseFor = (t: number, soloLab: LabId | null): TimedRelease => {
     const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
-    let best = pool[0] ?? TIMED_RELEASES[0];
-    let bestD = Infinity;
+    // Prefer latest release on or before t so scrubbing to a date shows the frontier at that moment
+    let best: TimedRelease | null = null;
     for (const r of pool) {
-      const d = Math.abs(r.t - t);
-      if (d < bestD) {
-        bestD = d;
-        best = r;
-      }
+      if (r.t <= t + 0.005) best = r;
     }
-    return best;
+    return best ?? pool[0] ?? TIMED_RELEASES[0];
   };
 
   const setCardOpen = (open: boolean) => {
@@ -139,6 +148,7 @@ export function createHelixUi(
     lastCardKey = rel.id;
     const lab = LABS[rel.lab];
     const tag = rel.openWeights ? 'Open' : 'Closed';
+    const cpt = formatCostPerPt(costPerIndex(rel));
     cardEl.innerHTML = `
       <div class="helix-card-head">
         <span class="helix-lab-tag" style="--lab-color:${lab.color}">
@@ -157,16 +167,24 @@ export function createHelixUi(
           <strong>${rel.index} (${tag})</strong>
         </div>
         <div class="helix-metric">
+          <span>$/Intelligence pt</span>
+          <strong>${cpt} / pt</strong>
+        </div>
+        <div class="helix-metric">
+          <span>Blended $/1M</span>
+          <strong>${formatBlendedPrice(rel.blendedPricePerM)}</strong>
+        </div>
+        <div class="helix-metric">
+          <span>API / License</span>
+          <strong>${rel.pricePerM}</strong>
+        </div>
+        <div class="helix-metric">
           <span>Architecture</span>
           <strong>${rel.params}</strong>
         </div>
         <div class="helix-metric">
           <span>Scale / Compute</span>
           <strong>${rel.compute}</strong>
-        </div>
-        <div class="helix-metric">
-          <span>API / License</span>
-          <strong>${rel.pricePerM}</strong>
         </div>
       </div>
       <div class="helix-sources">
@@ -182,20 +200,42 @@ export function createHelixUi(
   };
 
   const renderLegend = () => {
+    const activeFlags = LAB_ORDER.map((id) => (labActiveReleaseAt(id, state.t) ? '1' : '0')).join('');
+    const sel = TIMED_RELEASES.find((r) => r.id === state.selectedId);
+    const key = `${activeFlags}|${state.soloLab ?? ''}|${sel?.lab ?? ''}`;
+    if (key === lastLegendKey) return;
+    lastLegendKey = key;
+
     legendEl.innerHTML = LAB_ORDER.map((id) => {
       const lab = LABS[id];
-      const dim = state.soloLab !== null && state.soloLab !== id;
-      const active = state.soloLab === id;
-      return `<button type="button" class="helix-leg-btn${dim ? ' is-dim' : ''}${active ? ' is-solo' : ''}" data-lab="${id}" title="Filter to ${lab.name}">
+      const existsNow = labActiveReleaseAt(id, state.t) !== null;
+      const isSolo = state.soloLab === id;
+      const isSelectedLab = sel?.lab === id && state.soloLab === null;
+      const dim = !existsNow || (state.soloLab !== null && !isSolo);
+      const title = existsNow
+        ? `Select ${lab.name} at this date`
+        : `Jump to ${lab.name} first release`;
+      return `<button type="button" class="helix-leg-btn${dim ? ' is-dim' : ''}${isSolo ? ' is-solo' : ''}${isSelectedLab ? ' is-picked' : ''}" data-lab="${id}" title="${title}">
         <i style="background:${lab.color}"></i>${lab.name}
       </button>`;
     }).join('');
     legendEl.querySelectorAll<HTMLButtonElement>('.helix-leg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.dataset.lab as LabId;
-        hooks.onToggleSolo(state.soloLab === id ? null : id);
+        hooks.onClickLab(btn.dataset.lab as LabId);
       });
     });
+  };
+
+  const renderCurveKey = () => {
+    if (lastCurveKeyLens === state.lens) return;
+    lastCurveKeyLens = state.lens;
+    if (state.lens === 'intelligence') {
+      curveKeyEl.innerHTML =
+        '<span class="ck-gold"><i></i>Frontier</span><span class="ck-teal"><i></i>Open weights</span>';
+    } else {
+      curveKeyEl.innerHTML =
+        '<span class="ck-teal"><i></i>Best $/pt</span><span class="ck-gold"><i></i>Frontier $/pt</span>';
+    }
   };
 
   const resizeCanvas = () => {
@@ -211,6 +251,14 @@ export function createHelixUi(
     return { w, h };
   };
 
+  const yForRelease = (rel: TimedRelease, ch: number): number => {
+    if (state.lens === 'intelligence') {
+      return PAD_T + ch * (1 - (rel.index - SCORE_MIN) / SCORE_SPAN);
+    }
+    const lv = Math.log10(Math.max(1e-4, costPerIndex(rel)));
+    return PAD_T + ch * (1 - (lv - LOG_COST_MIN) / LOG_COST_SPAN);
+  };
+
   const drawCurve = () => {
     const { w, h } = resizeCanvas();
     ctx.clearRect(0, 0, w, h);
@@ -218,84 +266,164 @@ export function createHelixUi(
     const cw = w - PAD_L - PAD_R;
     const ch = h - PAD_T - PAD_B;
     const xOf = (t: number) => PAD_L + t * cw;
-    const yOf = (score: number) => PAD_T + ch * (1 - (score - SCORE_MIN) / SCORE_SPAN);
+    const yOfScore = (score: number) => PAD_T + ch * (1 - (score - SCORE_MIN) / SCORE_SPAN);
+    const yOfCost = (val: number) => {
+      const lv = Math.log10(Math.max(1e-4, val));
+      return PAD_T + ch * (1 - (lv - LOG_COST_MIN) / LOG_COST_SPAN);
+    };
 
-    // Subtle horizontal Y-axis gridlines & labels (20, 40, 60 Intelligence Index)
     ctx.font = '9.5px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'right';
-    for (const tick of [20, 40, 60]) {
-      const y = yOf(tick);
-      ctx.beginPath();
-      ctx.moveTo(PAD_L, y);
-      ctx.lineTo(w - PAD_R, y);
-      ctx.strokeStyle = 'rgba(244, 238, 224, 0.06)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(150, 162, 188, 0.56)';
-      ctx.fillText(String(tick), PAD_L - 7, y + 3);
-    }
 
-    // Faint future frontier preview beyond playhead
-    if (state.t < 0.995) {
+    if (state.lens === 'intelligence') {
+      // Horizontal Intelligence Index gridlines (20, 40, 60)
+      for (const tick of [20, 40, 60]) {
+        const y = yOfScore(tick);
+        ctx.beginPath();
+        ctx.moveTo(PAD_L, y);
+        ctx.lineTo(w - PAD_R, y);
+        ctx.strokeStyle = 'rgba(244, 238, 224, 0.06)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(150, 162, 188, 0.56)';
+        ctx.fillText(String(tick), PAD_L - 7, y + 3);
+      }
+
+      // Faint future frontier preview beyond playhead
+      if (state.t < 0.995) {
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const t = state.t + (i / 48) * (1 - state.t);
+          const x = xOf(t);
+          const y = yOfScore(frontierIndexAt(t));
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(242, 179, 95, 0.18)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+
+      // Open-weight frontier curve (teal)
       ctx.beginPath();
-      for (let i = 0; i <= 48; i++) {
-        const t = state.t + (i / 48) * (1 - state.t);
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
         const x = xOf(t);
-        const y = yOf(frontierIndexAt(t));
+        const y = yOfScore(openIndexAt(t));
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = 'rgba(242, 179, 95, 0.18)';
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = 'rgba(70, 211, 190, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Overall frontier area fill + gold curve
+      ctx.beginPath();
+      ctx.moveTo(xOf(0), PAD_T + ch);
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
+        ctx.lineTo(xOf(t), yOfScore(frontierIndexAt(t)));
+      }
+      ctx.lineTo(xOf(state.t), PAD_T + ch);
+      ctx.closePath();
+      const fill = ctx.createLinearGradient(0, PAD_T, 0, PAD_T + ch);
+      fill.addColorStop(0, 'rgba(242, 179, 95, 0.22)');
+      fill.addColorStop(1, 'rgba(242, 179, 95, 0.01)');
+      ctx.fillStyle = fill;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
+        const x = xOf(t);
+        const y = yOfScore(frontierIndexAt(t));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#f2b35f';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      // Log-scale Cost / Intelligence gridlines ($1, $0.10, $0.01)
+      const costTicks: ReadonlyArray<[number, string]> = [
+        [1, '$1'],
+        [0.1, '$0.10'],
+        [0.01, '$0.01'],
+      ];
+      for (const [val, lbl] of costTicks) {
+        const y = yOfCost(val);
+        ctx.beginPath();
+        ctx.moveTo(PAD_L, y);
+        ctx.lineTo(w - PAD_R, y);
+        ctx.strokeStyle = 'rgba(244, 238, 224, 0.06)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(150, 162, 188, 0.6)';
+        ctx.fillText(lbl, PAD_L - 6, y + 3);
+      }
+
+      // Faint future preview beyond playhead
+      if (state.t < 0.995) {
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const t = state.t + (i / 48) * (1 - state.t);
+          const x = xOf(t);
+          const y = yOfCost(minCostPerIndexAt(t));
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(70, 211, 190, 0.2)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+
+      // #1 Frontier leader $/pt curve (warm gold)
+      ctx.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
+        const x = xOf(t);
+        const y = yOfCost(leaderCostPerIndexAt(t));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(242, 179, 95, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Best-value $/Intelligence pt area fill + vivid teal curve (100x+ collapse)
+      ctx.beginPath();
+      ctx.moveTo(xOf(0), PAD_T + ch);
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
+        ctx.lineTo(xOf(t), yOfCost(minCostPerIndexAt(t)));
+      }
+      ctx.lineTo(xOf(state.t), PAD_T + ch);
+      ctx.closePath();
+      const fill = ctx.createLinearGradient(0, PAD_T, 0, PAD_T + ch);
+      fill.addColorStop(0, 'rgba(70, 211, 190, 0.22)');
+      fill.addColorStop(1, 'rgba(70, 211, 190, 0.01)');
+      ctx.fillStyle = fill;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const t = (i / 90) * state.t;
+        const x = xOf(t);
+        const y = yOfCost(minCostPerIndexAt(t));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#46d3be';
+      ctx.lineWidth = 2;
       ctx.stroke();
     }
-
-    // Open-weight frontier curve (teal)
-    ctx.beginPath();
-    for (let i = 0; i <= 90; i++) {
-      const t = (i / 90) * state.t;
-      const x = xOf(t);
-      const y = yOf(openIndexAt(t));
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = 'rgba(70, 211, 190, 0.78)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Closed / overall frontier area fill + gold curve
-    ctx.beginPath();
-    ctx.moveTo(xOf(0), PAD_T + ch);
-    for (let i = 0; i <= 90; i++) {
-      const t = (i / 90) * state.t;
-      ctx.lineTo(xOf(t), yOf(frontierIndexAt(t)));
-    }
-    ctx.lineTo(xOf(state.t), PAD_T + ch);
-    ctx.closePath();
-    const fill = ctx.createLinearGradient(0, PAD_T, 0, PAD_T + ch);
-    fill.addColorStop(0, 'rgba(242, 179, 95, 0.22)');
-    fill.addColorStop(1, 'rgba(242, 179, 95, 0.01)');
-    ctx.fillStyle = fill;
-    ctx.fill();
-
-    ctx.beginPath();
-    for (let i = 0; i <= 90; i++) {
-      const t = (i / 90) * state.t;
-      const x = xOf(t);
-      const y = yOf(frontierIndexAt(t));
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = '#f2b35f';
-    ctx.lineWidth = 2;
-    ctx.stroke();
 
     // Playhead
     const px = xOf(state.t);
     ctx.beginPath();
     ctx.moveTo(px, PAD_T - 4);
     ctx.lineTo(px, PAD_T + ch + 2);
-    ctx.strokeStyle = 'rgba(244, 238, 224, 0.8)';
+    ctx.strokeStyle = 'rgba(244, 238, 224, 0.82)';
     ctx.lineWidth = 1.25;
     ctx.stroke();
 
@@ -303,13 +431,13 @@ export function createHelixUi(
     for (const rel of TIMED_RELEASES) {
       if (state.soloLab && rel.lab !== state.soloLab) continue;
       const x = xOf(rel.t);
-      const y = yOf(rel.index);
+      const y = yForRelease(rel, ch);
       const isSel = rel.id === state.selectedId;
       const isHov = rel.id === hoveredReleaseId;
       ctx.beginPath();
       ctx.arc(x, y, isSel ? 5.2 : isHov ? 4.6 : 3.2, 0, Math.PI * 2);
       ctx.fillStyle = isSel ? '#ffffff' : LABS[rel.lab].color;
-      ctx.globalAlpha = rel.t <= state.t + 0.012 || isHov ? 1 : 0.3;
+      ctx.globalAlpha = rel.t <= state.t + 0.012 || isHov ? 1 : 0.28;
       ctx.fill();
       ctx.globalAlpha = 1;
     }
@@ -329,15 +457,30 @@ export function createHelixUi(
       : TIMED_RELEASES;
     const idx = Math.max(0, pool.findIndex((r) => r.id === state.selectedId));
     const rel = pool[idx] ?? TIMED_RELEASES[TIMED_RELEASES.length - 1];
+    const activeCount = activeReleasesAt(state.t).length;
     stepCountEl.textContent = `${idx + 1}/${pool.length}`;
     prevBtn.disabled = idx <= 0;
     nextBtn.disabled = idx >= pool.length - 1;
     dateEl.textContent = tToDateLabel(state.t);
     headlineEl.textContent = `${rel.model} (${LABS[rel.lab].name})`;
-    readoutEl.textContent = `Frontier ${frontierIndexAt(state.t).toFixed(0)} · Open ${openIndexAt(state.t).toFixed(0)}`;
+    subtitleEl.textContent = LENS_SUBTITLE[state.lens];
+
+    if (state.lens === 'intelligence') {
+      readoutEl.textContent = `${activeCount} active · Frontier ${frontierIndexAt(state.t).toFixed(0)} · Open ${openIndexAt(state.t).toFixed(0)}`;
+    } else {
+      const bestPt = minCostPerIndexAt(state.t);
+      const factor = Math.round(BASELINE_COST_PT / Math.max(0.001, bestPt));
+      readoutEl.textContent =
+        factor >= 2
+          ? `${activeCount} active · Best ${formatCostPerPt(bestPt)}/pt (${factor}x cheaper)`
+          : `${activeCount} active · Best ${formatCostPerPt(bestPt)}/pt`;
+    }
   };
 
-  const hitDot = (clientX: number, clientY: number): { rel: TimedRelease; x: number; y: number } | null => {
+  const hitDot = (
+    clientX: number,
+    clientY: number,
+  ): { rel: TimedRelease; x: number; y: number } | null => {
     const rect = curveCanvas.getBoundingClientRect();
     const cw = rect.width - PAD_L - PAD_R;
     const ch = rect.height - PAD_T - PAD_B;
@@ -346,7 +489,7 @@ export function createHelixUi(
     for (const rel of TIMED_RELEASES) {
       if (state.soloLab && rel.lab !== state.soloLab) continue;
       const lx = PAD_L + rel.t * cw;
-      const ly = PAD_T + ch * (1 - (rel.index - SCORE_MIN) / SCORE_SPAN);
+      const ly = yForRelease(rel, ch);
       const d = Math.hypot(clientX - (rect.left + lx), clientY - (rect.top + ly));
       if (d < bestD) {
         bestD = d;
@@ -356,7 +499,7 @@ export function createHelixUi(
     return best;
   };
 
-  // Pointer scrubbing & dot hover tooltips on the scaling curve
+  // Pointer scrubbing & dot hover tooltips on the timeline chart
   let scrubbing = false;
   const scrubAt = (clientX: number, clientY: number, isClick: boolean) => {
     const rect = curveCanvas.getBoundingClientRect();
@@ -395,8 +538,12 @@ export function createHelixUi(
       drawCurve();
     }
     if (hit) {
-      hoverTipEl.textContent = `${formatIsoDate(hit.rel.date)} · ${hit.rel.model} · Index ${hit.rel.index}`;
-      const clampedX = Math.max(84, Math.min(curveWrap.clientWidth - 84, hit.x));
+      const metric =
+        state.lens === 'intelligence'
+          ? `IDX ${hit.rel.index}`
+          : `${formatCostPerPt(costPerIndex(hit.rel))}/pt`;
+      hoverTipEl.textContent = `${formatIsoDate(hit.rel.date)} · ${hit.rel.model} · ${metric}`;
+      const clampedX = Math.max(94, Math.min(curveWrap.clientWidth - 94, hit.x));
       hoverTipEl.style.transform = `translate3d(${clampedX.toFixed(0)}px, ${Math.max(4, hit.y - 26).toFixed(0)}px, 0) translateX(-50%)`;
       hoverTipEl.classList.add('is-visible');
     } else {
@@ -435,9 +582,10 @@ export function createHelixUi(
     hooks.onTogglePlay(playing);
   });
 
-  camBtns.forEach((btn) => {
+  lensBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      hooks.onCameraPreset(btn.dataset.cam as HelixCamPreset);
+      const nextLens = btn.dataset.lens as HelixLens;
+      hooks.onChangeLens(nextLens);
     });
   });
 
@@ -445,19 +593,24 @@ export function createHelixUi(
   window.addEventListener('resize', onResize);
 
   renderLegend();
+  renderCurveKey();
   renderCard();
   syncHeader();
   drawCurve();
 
   return {
-    sync(next, activePreset) {
-      const soloChanged = next.soloLab !== state.soloLab;
+    sync(next) {
       state = { ...next };
-      if (soloChanged) renderLegend();
+      renderLegend();
+      renderCurveKey();
       renderCard();
       syncHeader();
       drawCurve();
-      camBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.cam === activePreset));
+      lensBtns.forEach((b) => {
+        const active = b.dataset.lens === state.lens;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
     },
     setPlaying(on) {
       playing = on;
