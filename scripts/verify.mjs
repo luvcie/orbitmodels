@@ -292,6 +292,7 @@ await hPage.waitForTimeout(450);
 const h1 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
   const byModel = Object.fromEntries(active.map((m) => [m.release.model, m.release.index]));
+  const byModelR = Object.fromEntries(active.map((m) => [m.release.model, m.radius]));
   const cardText = document.getElementById('helix-card')?.textContent ?? '';
   return {
     mode: window.__orbit.mode,
@@ -300,6 +301,7 @@ const h1 = await hPage.evaluate(() => {
     yaw: window.__orbit.motion.yaw,
     activeCount: active.length,
     byModel,
+    byModelR,
     model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
     subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
     hasCostPt: cardText.includes('$/Intelligence pt') && /\$\d+\.\d+\s*\/\s*pt/.test(cardText),
@@ -322,17 +324,24 @@ check(
   `view=${h1.view} elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`,
 );
 check(
-  'Dec 2026 shows all 9 active orbiting models and 3D labels on harmonized AA v5.1 scale',
+  'Dec 2026 shows all 9 active orbiting models and 3D labels on exact primary-source AA v5.1 scores',
   h1.activeCount === 9 &&
     h1.visibleModelLabels === 9 &&
-    h1.byModel['Grok 4.6'] === 44 &&
-    h1.byModel['DeepSeek-V4.1 Flash'] === 38 &&
-    h1.byModel['Claude Opus 5.6'] === 64.8 &&
-    h1.byModel['Kimi K3.1 Pro'] === 43 &&
-    h1.byModel['Qwen4-Max'] === 43 &&
-    h1.byModel['GLM-5.4'] === 42 &&
-    h1.byModel['Mistral 5 Flash'] === 37,
+    h1.byModel['Claude Opus 5.6'] === 65 &&
+    h1.byModel['GPT-6.3 Astra'] === 61 &&
+    h1.byModel['Gemini 4 Neon'] === 59 &&
+    h1.byModel['Kimi K3.2 Flash'] === 44 &&
+    h1.byModel['DeepSeek-V4.1 Flash'] === 40 &&
+    h1.byModel['Qwen4-Max'] === 39 &&
+    h1.byModel['GLM-5.4'] === 37 &&
+    h1.byModel['Mistral 5 Flash'] === 37 &&
+    h1.byModel['Grok 4.7'] === 34,
   JSON.stringify(h1.byModel),
+);
+check(
+  'Grok 4.7 (34) orbits outside DeepSeek-V4.1 Flash (40) in Intelligence lens',
+  h1.byModelR['Grok 4.7'] > h1.byModelR['DeepSeek-V4.1 Flash'],
+  `grokR=${fmt(h1.byModelR['Grok 4.7'], 1)} vs deepseekR=${fmt(h1.byModelR['DeepSeek-V4.1 Flash'], 1)}`,
 );
 check(
   'Redundant Tilt in 3D subtitle text is removed',
@@ -340,8 +349,8 @@ check(
   h1.subtitle,
 );
 check(
-  'Frontier Core label shows live peak index (IDX 64.8)',
-  h1.coreLabel.includes('FRONTIER') && h1.coreLabel.includes('64.8'),
+  'Frontier Core label shows live peak index (IDX 65.0)',
+  h1.coreLabel.includes('FRONTIER') && h1.coreLabel.includes('65.0'),
   h1.coreLabel,
 );
 check(
@@ -423,13 +432,13 @@ const h2012 = await hPage.evaluate(() => ({
   stepCount: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/32, IDX 1.0, zero commercial labs yet)',
+  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/33, IDX 1.0, zero commercial labs yet)',
   h2012.activeCount === 0 &&
     h2012.cardModel === 'AlexNet' &&
     /Foundations/i.test(h2012.cardLab) &&
     /2012/.test(h2012.date) &&
     h2012.coreLabel.includes('1.0') &&
-    h2012.stepCount === '1/32',
+    h2012.stepCount === '1/33',
   `step=${h2012.stepCount} model=${h2012.cardModel} lab=${h2012.cardLab} date=${h2012.date} core=${h2012.coreLabel}`,
 );
 
@@ -566,7 +575,7 @@ check(
   `elev=${fmt(backPresent.elev)}`,
 );
 
-// 7) Step with Prev / Next buttons (32 total milestones)
+// 7) Step with Prev / Next buttons (33 total milestones)
 await hPage.click('#helix-prev');
 await hPage.waitForTimeout(220);
 const stepped = await hPage.evaluate(() => ({
@@ -574,8 +583,8 @@ const stepped = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Prev button steps chronologically to Mistral 5 Flash (31/32)',
-  stepped.model.includes('Mistral 5 Flash') && stepped.count === '31/32',
+  'Prev button steps chronologically to Kimi K3.2 Flash (32/33)',
+  stepped.model.includes('Kimi K3.2 Flash') && stepped.count === '32/33',
   `${stepped.count}: ${stepped.model}`,
 );
 await hPage.click('#helix-next');
@@ -585,8 +594,8 @@ const steppedNext = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Next button steps forward to Claude Opus 5.6 (32/32)',
-  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '32/32',
+  'Next button steps forward to Claude Opus 5.6 (33/33)',
+  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '33/33',
   `${steppedNext.count}: ${steppedNext.model}`,
 );
 
