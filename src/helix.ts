@@ -1,10 +1,11 @@
 // Dual-View Solar-Helix Observatory:
-// 1) 'present' (default): Present-Moment Solar Orrery (DjSadhu helical vortex):
+// 1) 'present' (default): Present-Moment Keplerian Solar Orrery (DjSadhu helical vortex):
 //    - Camera rides with present moment `t`, centered on the golden Frontier Core.
-//    - ONLY commercial labs that existed at date `t` appear, orbiting cleanly in the
-//      horizontal X-Z plane with evenly spaced angular lanes (zero pileups).
-//    - Smooth 48-point helical comet wakes corkscrew downward along -Y behind each lab.
-//    - Radial distance driven by Intelligence Index gap or Cost/Intelligence ($/pt).
+//    - ONLY commercial labs that existed at date `t` appear, orbiting on individual
+//      inclined elliptical Keplerian tracks (Kepler's 1st, 2nd, and 3rd laws).
+//    - Smooth 48-point helical comet wakes trace backwards along each inclined ellipse
+//      while drifting downward along -Y behind the advancing Frontier Core.
+//    - Semi-major axis driven by Intelligence Index gap or Cost/Intelligence ($/pt).
 // 2) 'full': Full 2012-2026 Ascending Corkscrew Helix:
 //    - Smooth constant-radius sinusoidal TubeGeometry spirals per lab orbiting cleanly
 //      around a smooth ascending golden frontier spine from 2012 to 2026, sliced cleanly
@@ -56,6 +57,7 @@ export interface ActiveHelixModel {
   pos: Vec3;
   radius: number;
   targetRadius: number;
+  omega: number;
   metricText: string;
   isSelected: boolean;
   dimmed: boolean;
@@ -75,6 +77,7 @@ export interface HelixLayer {
     state: HelixState,
     simTime: number,
     dt: number,
+    simDt: number,
     visible: boolean,
     camera: THREE.Camera,
   ): void;
@@ -96,14 +99,77 @@ const SUN_Z = DEEPSEEK_CZ;
 
 const INNER_R = 26;
 const MAX_R = 102;
-const GUIDE_RADII = [26, 51, 76, 102] as const;
+const ORBIT_SEGS = 72;
 
 const WAKE_PTS = 48;
-const WAKE_SWEEP = 2.85;
 const WAKE_DROP = 56;
 const SUN_WAKE_DROP = 64;
 const SUN_RAY_LEN = 32;
-const ORBIT_OMEGA = 0.16;
+const KEPLER_OMEGA_BASE = 0.56;
+
+interface OrbitalElements {
+  ecc: number;
+  inc: number;
+  node: number;
+  peri: number;
+  phase0: number;
+}
+
+const LAB_ORBITS: Record<LabId, OrbitalElements> = {
+  anthropic: { ecc: 0.03, inc:  0.04, node: 0.30, peri: 0.40, phase0: 0.35 },
+  openai:    { ecc: 0.04, inc: -0.07, node: 1.40, peri: 1.90, phase0: 2.20 },
+  google:    { ecc: 0.05, inc:  0.09, node: 2.60, peri: 3.10, phase0: 4.10 },
+  kimi:      { ecc: 0.07, inc: -0.11, node: 0.90, peri: 0.80, phase0: 5.20 },
+  deepseek:  { ecc: 0.09, inc:  0.14, node: 3.80, peri: 2.40, phase0: 1.25 },
+  qwen:      { ecc: 0.06, inc: -0.09, node: 4.90, peri: 4.20, phase0: 3.30 },
+  glm:       { ecc: 0.07, inc:  0.12, node: 5.50, peri: 5.00, phase0: 0.15 },
+  mistral:   { ecc: 0.08, inc: -0.15, node: 2.10, peri: 1.30, phase0: 4.75 },
+  xai:       { ecc: 0.11, inc:  0.19, node: 4.20, peri: 3.70, phase0: 1.45 },
+};
+
+function keplerPoint(
+  a: number,
+  e: number,
+  M: number,
+  inc: number,
+  node: number,
+  peri: number,
+  out: Vec3,
+): void {
+  let m = M % TAU;
+  if (m > Math.PI) m -= TAU;
+  else if (m < -Math.PI) m += TAU;
+
+  // Solve Kepler's equation M = E - e * sin(E) in 3 Newton steps
+  let E = m + e * Math.sin(m);
+  for (let k = 0; k < 3; k++) {
+    E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  }
+
+  const cosE = Math.cos(E);
+  const sinE = Math.sin(E);
+  const ox = a * (cosE - e);
+  const oz = a * Math.sqrt(1 - e * e) * sinE;
+
+  // Rotate in-plane by argument of periapsis (peri)
+  const cp = Math.cos(peri);
+  const sp = Math.sin(peri);
+  const x1 = ox * cp - oz * sp;
+  const z1 = ox * sp + oz * cp;
+
+  // Tilt around X by orbital inclination (inc)
+  const ci = Math.cos(inc);
+  const si = Math.sin(inc);
+  const y2 = z1 * si;
+  const z2 = z1 * ci;
+
+  // Rotate around Y by longitude of ascending node (node)
+  const cn = Math.cos(node);
+  const sn = Math.sin(node);
+  out.x = SUN_X + (x1 * cn - z2 * sn);
+  out.y = SUN_Y + y2;
+  out.z = SUN_Z + (x1 * sn + z2 * cn);
+}
 
 // Full Helix smooth corkscrew constants (faithful to clean sinusoidal geometry)
 const SPINE_HALF_LEN = 116;
@@ -254,36 +320,29 @@ export function createHelixLayer(
   group.add(presentGroup, fullGroup);
 
   // =========================================================================
-  // PART A: PRESENT-MOMENT SOLAR ORRERY (default view)
+  // PART A: PRESENT-MOMENT KEPLERIAN SOLAR ORRERY (default view)
   // =========================================================================
 
-  const ringVerts: number[] = [];
-  const ringSegs = 96;
-  for (const r of GUIDE_RADII) {
-    for (let s = 0; s < ringSegs; s++) {
-      const a0 = (s / ringSegs) * TAU;
-      const a1 = ((s + 1) / ringSegs) * TAU;
-      ringVerts.push(
-        SUN_X + Math.cos(a0) * r,
-        SUN_Y,
-        SUN_Z + Math.sin(a0) * r,
-        SUN_X + Math.cos(a1) * r,
-        SUN_Y,
-        SUN_Z + Math.sin(a1) * r,
-      );
-    }
+  // Single subtle horizontal ecliptic reference ring so tilted planes have a clean horizon
+  const eclipticSegs = 96;
+  const eclipticVerts = new Float32Array(eclipticSegs * 3);
+  for (let s = 0; s < eclipticSegs; s++) {
+    const a = (s / eclipticSegs) * TAU;
+    eclipticVerts[s * 3] = SUN_X + Math.cos(a) * MAX_R;
+    eclipticVerts[s * 3 + 1] = SUN_Y;
+    eclipticVerts[s * 3 + 2] = SUN_Z + Math.sin(a) * MAX_R;
   }
-  const guideGeo = new THREE.BufferGeometry();
-  guideGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringVerts, 3));
-  const guideMat = new THREE.LineBasicMaterial({
+  const eclipticGeo = new THREE.BufferGeometry();
+  eclipticGeo.setAttribute('position', new THREE.BufferAttribute(eclipticVerts, 3));
+  const eclipticMat = new THREE.LineBasicMaterial({
     color: '#95add8',
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.07,
     depthWrite: false,
   });
-  const guideRings = new THREE.LineSegments(guideGeo, guideMat);
-  guideRings.renderOrder = 1;
-  presentGroup.add(guideRings);
+  const eclipticRing = new THREE.LineLoop(eclipticGeo, eclipticMat);
+  eclipticRing.renderOrder = 1;
+  presentGroup.add(eclipticRing);
 
   const sunWake = createRibbonTrail(WAKE_PTS, 2);
   const sunForwardRay = createRibbonTrail(18, 2);
@@ -294,9 +353,17 @@ export function createHelixLayer(
   interface PresentLabEntry {
     id: LabId;
     slot: number;
+    orbit: OrbitalElements;
     color: THREE.Color;
     sprite: THREE.Sprite;
     wake: RibbonTrail;
+    orbitLine: THREE.LineLoop;
+    orbitGeo: THREE.BufferGeometry;
+    orbitMat: THREE.LineBasicMaterial;
+    orbitPos: Float32Array;
+    orbitBuiltR: number;
+    meanAnom: number;
+    omega: number;
     currentR: number;
     targetR: number;
     wasActive: boolean;
@@ -306,6 +373,7 @@ export function createHelixLayer(
   const presentLabs = new Map<LabId, PresentLabEntry>();
   LAB_ORDER.forEach((id, slot) => {
     const lab = LABS[id];
+    const orbit = LAB_ORBITS[id];
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: textures[lab.icon],
@@ -324,12 +392,35 @@ export function createHelixLayer(
     wake.line.visible = false;
     presentGroup.add(wake.mesh, wake.line);
 
+    const orbitPos = new Float32Array(ORBIT_SEGS * 3);
+    const orbitGeo = new THREE.BufferGeometry();
+    orbitGeo.setAttribute('position', new THREE.BufferAttribute(orbitPos, 3));
+    const orbitMat = new THREE.LineBasicMaterial({
+      color: lab.color,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const orbitLine = new THREE.LineLoop(orbitGeo, orbitMat);
+    orbitLine.frustumCulled = false;
+    orbitLine.renderOrder = 1;
+    orbitLine.visible = false;
+    presentGroup.add(orbitLine);
+
     presentLabs.set(id, {
       id,
       slot,
+      orbit,
       color: new THREE.Color(lab.color),
       sprite,
       wake,
+      orbitLine,
+      orbitGeo,
+      orbitMat,
+      orbitPos,
+      orbitBuiltR: -1,
+      meanAnom: orbit.phase0,
+      omega: KEPLER_OMEGA_BASE,
       currentR: INNER_R + slot * 8,
       targetR: INNER_R + slot * 8,
       wasActive: false,
@@ -532,6 +623,7 @@ export function createHelixLayer(
   });
 
   const tmpProj = new THREE.Vector3();
+  const tmpPt: Vec3 = { x: 0, y: 0, z: 0 };
   let lastActiveCache: ActiveHelixModel[] = [];
 
   function computePresentTargets(
@@ -578,7 +670,7 @@ export function createHelixLayer(
       state.view === 'full' ? fullCoreAt(state.t) : { x: SUN_X, y: SUN_Y, z: SUN_Z },
     yearAnchors: () => yearAnchorsCache,
     activeModels: () => lastActiveCache,
-    update(state, simTime, dt, visible, camera) {
+    update(state, simTime, dt, simDt, visible, camera) {
       group.visible = visible;
       if (!visible) return;
 
@@ -681,6 +773,7 @@ export function createHelixLayer(
           entry.sprite.visible = false;
           entry.wake.mesh.visible = false;
           entry.wake.line.visible = false;
+          entry.orbitLine.visible = false;
           continue;
         }
 
@@ -692,33 +785,52 @@ export function createHelixLayer(
           entry.currentR += (entry.targetR - entry.currentR) * radiusLerp;
         }
 
-        const lab = LABS[id];
-        const thetaNow =
-          lab.laneAngle +
-          simTime * ORBIT_OMEGA +
-          0.045 * Math.sin(simTime * 0.26 + entry.slot * 1.3);
+        const orb = entry.orbit;
+        const omega = KEPLER_OMEGA_BASE * Math.pow(INNER_R / Math.max(20, entry.currentR), 1.5);
+        entry.omega = omega;
+        entry.meanAnom += omega * simDt;
 
-        const px = SUN_X + Math.cos(thetaNow) * entry.currentR;
-        const py = SUN_Y;
-        const pz = SUN_Z + Math.sin(thetaNow) * entry.currentR;
-        entry.pos = { x: px, y: py, z: pz };
+        keplerPoint(entry.currentR, orb.ecc, entry.meanAnom, orb.inc, orb.node, orb.peri, entry.pos);
 
         const isSelected = info.release.id === state.selectedId;
         const dimmed = state.soloLab !== null && state.soloLab !== id;
 
+        if (Math.abs(entry.currentR - entry.orbitBuiltR) > 0.03) {
+          const buf = entry.orbitPos;
+          for (let s = 0; s < ORBIT_SEGS; s++) {
+            const sampleM = (s / ORBIT_SEGS) * TAU;
+            keplerPoint(entry.currentR, orb.ecc, sampleM, orb.inc, orb.node, orb.peri, tmpPt);
+            buf[s * 3] = tmpPt.x;
+            buf[s * 3 + 1] = tmpPt.y;
+            buf[s * 3 + 2] = tmpPt.z;
+          }
+          entry.orbitGeo.attributes.position.needsUpdate = true;
+          entry.orbitBuiltR = entry.currentR;
+        }
+        entry.orbitLine.visible = true;
+        entry.orbitMat.opacity = dimmed ? 0.05 : isSelected ? 0.44 : 0.22;
+
         entry.sprite.visible = true;
-        entry.sprite.position.set(px, py, pz);
+        entry.sprite.position.set(entry.pos.x, entry.pos.y, entry.pos.z);
         entry.sprite.scale.setScalar(isSelected ? 12.6 : 10.2);
         entry.sprite.material.opacity = dimmed ? 0.2 : 1.0;
 
+        const sweep = 1.65 * Math.pow(INNER_R / Math.max(20, entry.currentR), 0.35);
         const spine = entry.wake.spine;
         for (let i = 0; i < WAKE_PTS; i++) {
           const u = i / (WAKE_PTS - 1);
-          const a = thetaNow - u * WAKE_SWEEP;
-          const rk = entry.currentR * (1 - u * 0.03);
-          spine[i * 3] = SUN_X + Math.cos(a) * rk;
-          spine[i * 3 + 1] = SUN_Y - u * WAKE_DROP;
-          spine[i * 3 + 2] = SUN_Z + Math.sin(a) * rk;
+          keplerPoint(
+            entry.currentR,
+            orb.ecc,
+            entry.meanAnom - u * sweep,
+            orb.inc,
+            orb.node,
+            orb.peri,
+            tmpPt,
+          );
+          spine[i * 3] = tmpPt.x;
+          spine[i * 3 + 1] = tmpPt.y - u * WAKE_DROP;
+          spine[i * 3 + 2] = tmpPt.z;
         }
 
         const wakeBright = dimmed ? 0.16 : isSelected ? 1.05 : 0.72;
@@ -744,9 +856,10 @@ export function createHelixLayer(
         nextActive.push({
           lab: id,
           release: info.release,
-          pos: entry.pos,
+          pos: { x: entry.pos.x, y: entry.pos.y, z: entry.pos.z },
           radius: entry.currentR,
           targetRadius: entry.targetR,
+          omega,
           metricText,
           isSelected,
           dimmed,
@@ -813,8 +926,8 @@ export function createHelixLayer(
       return best;
     },
     dispose() {
-      guideGeo.dispose();
-      guideMat.dispose();
+      eclipticGeo.dispose();
+      eclipticMat.dispose();
       sunWake.geo.dispose();
       sunWake.mat.dispose();
       sunWake.lineGeo.dispose();
@@ -829,6 +942,8 @@ export function createHelixLayer(
       tetherMat.dispose();
       for (const entry of presentLabs.values()) {
         entry.sprite.material.dispose();
+        entry.orbitGeo.dispose();
+        entry.orbitMat.dispose();
         entry.wake.geo.dispose();
         entry.wake.mat.dispose();
         entry.wake.lineGeo.dispose();

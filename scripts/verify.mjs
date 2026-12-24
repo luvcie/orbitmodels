@@ -319,6 +319,9 @@ const h1 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
   const byModel = Object.fromEntries(active.map((m) => [m.release.model, m.release.index]));
   const byModelR = Object.fromEntries(active.map((m) => [m.release.model, m.radius]));
+  const byModelOmega = Object.fromEntries(active.map((m) => [m.release.model, m.omega]));
+  const yValues = active.map((m) => m.pos.y);
+  const ySpan = yValues.length ? Math.max(...yValues) - Math.min(...yValues) : 0;
   const cardText = document.getElementById('helix-card')?.textContent ?? '';
   return {
     mode: window.__orbit.mode,
@@ -328,6 +331,8 @@ const h1 = await hPage.evaluate(() => {
     activeCount: active.length,
     byModel,
     byModelR,
+    byModelOmega,
+    ySpan,
     model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
     subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
     hasCostPt: cardText.includes('$/Intelligence pt') && /\$\d+\.\d+\s*\/\s*pt/.test(cardText),
@@ -368,6 +373,16 @@ check(
   'Grok 4.7 (34) orbits outside DeepSeek-V4.1 Flash (40) in Intelligence lens',
   h1.byModelR['Grok 4.7'] > h1.byModelR['DeepSeek-V4.1 Flash'],
   `grokR=${fmt(h1.byModelR['Grok 4.7'], 1)} vs deepseekR=${fmt(h1.byModelR['DeepSeek-V4.1 Flash'], 1)}`,
+);
+check(
+  'Kepler 3rd law: inner Claude Opus 5.6 angular velocity > 2.5x outer Grok 4.7',
+  h1.byModelOmega['Claude Opus 5.6'] > 2.5 * h1.byModelOmega['Grok 4.7'],
+  `claudeOmega=${fmt(h1.byModelOmega['Claude Opus 5.6'], 3)} vs grokOmega=${fmt(h1.byModelOmega['Grok 4.7'], 3)}`,
+);
+check(
+  'Keplerian orbital inclinations span multiple 3D y heights',
+  h1.ySpan > 4,
+  `ySpan=${fmt(h1.ySpan, 2)}`,
 );
 check(
   'Redundant Tilt in 3D subtitle text is removed',

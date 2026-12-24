@@ -1594,7 +1594,8 @@ export function createScene(
     raf = requestAnimationFrame(animate);
     const dt = Math.min(0.5, Math.max(0, (now - last) / 1000));
     last = now;
-    if (!motion.paused) time += dt * (motion.reduced ? 0.3 : 1);
+    const simDt = motion.paused ? 0 : dt * (motion.reduced ? 0.3 : 1);
+    time += simDt;
 
     hooks.onBeforeFrame?.(now, time);
 
@@ -1661,7 +1662,7 @@ export function createScene(
     coreCoronaRing.rotation.z = time * 0.12;
     coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
 
-    helixLayer.update(helixState, time, dt, isHelix, camera);
+    helixLayer.update(helixState, time, dt, simDt, isHelix, camera);
 
     const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
       if (el.dataset._tf !== xform) {
