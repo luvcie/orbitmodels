@@ -268,6 +268,32 @@ await page.waitForTimeout(150);
 s = await snapshot(page);
 check('sound toggle flips state and starts Web Audio', s.soundOn === false && s.soundState === 'running', `on=${s.soundOn} state=${s.soundState}`);
 await page.click('#sound-toggle');
+await page.waitForTimeout(150);
+s = await snapshot(page);
+check('sound toggles back on cleanly with zero console errors', s.soundOn === true && s.soundState === 'running' && allErrors.length === 0, `on=${s.soundOn} state=${s.soundState}`);
+
+group('Web Audio DSP OfflineAudioContext Render');
+const dsp = await page.evaluate(() => window.__orbit.renderOfflineDsp(16));
+check(
+  'offline 16s render has zero clipping (maxAbsSample < 0.85)',
+  dsp.maxAbsSample < 0.85,
+  `maxAbs=${fmt(dsp.maxAbsSample, 4)}`,
+);
+check(
+  'offline 16s render has zero click/pop discontinuities (maxDelta < 0.06)',
+  dsp.maxSampleToSampleDelta < 0.06,
+  `maxDelta=${fmt(dsp.maxSampleToSampleDelta, 5)}`,
+);
+check(
+  'offline 16s render produces warm audible signal (rms > 0.008)',
+  dsp.rms > 0.008,
+  `rms=${fmt(dsp.rms, 4)}`,
+);
+check(
+  'offline 16s render leaks zero temporary audio nodes after voices end',
+  dsp.leakedNodes === 0,
+  `leaked=${dsp.leakedNodes}`,
+);
 await desktop.close();
 
 // ===========================================================================

@@ -5,7 +5,7 @@ import './style.css';
 import { createMotionState } from './motion';
 import { createScene } from './scene';
 import { createOrbit, type CameraTarget } from './orbit';
-import { createSound } from './audio';
+import { createSound, renderOfflineDsp } from './audio';
 import { BODIES, phaseIndex, type BodyId } from './orbitSystem';
 import {
   TIMED_RELEASES,
@@ -391,6 +391,7 @@ if (window.location.hash === '#helix') {
 (window as unknown as { __orbit?: unknown }).__orbit = {
   motion,
   sound,
+  renderOfflineDsp,
   scene,
   orbit,
   setMode,
