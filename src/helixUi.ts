@@ -32,6 +32,7 @@ export interface HelixUiHandle {
   isPlaying(): boolean;
   playbackSpeed(): number;
   setCardOpen(open: boolean): void;
+  isCardOpen(): boolean;
   setDockOpen(open: boolean): void;
   isDockOpen(): boolean;
   redraw(): void;
@@ -74,12 +75,15 @@ export function createHelixUi(
           <button type="button" class="helix-pill is-active" data-lens="intelligence" aria-pressed="true">Intelligence</button>
           <button type="button" class="helix-pill" data-lens="cost" aria-pressed="false">Cost / Intelligence</button>
         </div>
+        <button type="button" class="helix-card-reopen" id="helix-card-reopen" aria-label="Show research card">
+          <span class="reopen-full">Research card</span>
+          <span class="reopen-short">Details</span>
+        </button>
       </div>
       <div class="helix-subtitle" id="helix-subtitle">${subtitleFor(initial)}</div>
     </div>
 
     <aside class="helix-card" id="helix-card" aria-label="Selected model research card"></aside>
-    <button type="button" class="helix-card-reopen" id="helix-card-reopen" aria-label="Show research card">Research card</button>
 
     <section class="helix-dock" id="helix-dock" aria-label="Chronological scaling timeline">
       <div class="helix-dock-head">
@@ -98,7 +102,7 @@ export function createHelixUi(
         </div>
         <div class="helix-dock-right">
           <div class="helix-readout" id="helix-readout"></div>
-          <button type="button" class="helix-dock-toggle" id="helix-dock-hide" aria-label="Hide timeline chart" title="Hide timeline chart">Hide chart &#x25BE;</button>
+          <button type="button" class="helix-dock-toggle" id="helix-dock-hide" aria-label="Hide timeline chart" title="Hide timeline chart"><span class="dock-hide-full">Hide chart &#x25BE;</span><span class="dock-hide-short">Hide &#x25BE;</span></button>
         </div>
       </div>
       <div class="helix-curve-wrap" id="helix-curve-wrap">
@@ -157,6 +161,7 @@ export function createHelixUi(
   let state: HelixState = { ...initial };
   let playing = false;
   let speedIdx = 1; // 1x default
+  let cardOpen = window.innerWidth > 900;
   let dockOpen = true;
   let lastCardKey = '';
   let lastLegendKey = '';
@@ -183,7 +188,9 @@ export function createHelixUi(
   };
 
   const setCardOpen = (open: boolean) => {
+    cardOpen = open;
     cardEl.classList.toggle('is-collapsed', !open);
+    cardEl.setAttribute('aria-hidden', String(!open));
     reopenBtn.classList.toggle('is-visible', !open);
   };
 
@@ -516,7 +523,7 @@ export function createHelixUi(
     let lastYrX = -999;
     for (const yr of YEAR_TICKS) {
       const x = Math.max(PAD_L + 13, Math.min(w - PAD_R - 13, xOf(yr.t)));
-      if (x - lastYrX < 34) continue;
+      if (x - lastYrX < 38) continue;
       lastYrX = x;
       ctx.fillText(yr.label, x, h - 3);
     }
@@ -538,7 +545,8 @@ export function createHelixUi(
     miniPrevBtn.disabled = atStart;
     miniNextBtn.disabled = atEnd;
 
-    dateEl.textContent = tToDateLabel(state.t);
+    dateEl.textContent =
+      window.innerWidth <= 900 ? tToMonthYear(state.t) : tToDateLabel(state.t);
     miniDateEl.textContent = tToMonthYear(state.t);
     headlineEl.textContent = `${rel.model} (${orgMeta(rel.lab).name})`;
     subtitleEl.textContent = subtitleFor(state);
@@ -592,7 +600,7 @@ export function createHelixUi(
       const hit = hitDot(clientX, clientY);
       if (hit) {
         hooks.onSelectRelease(hit.rel);
-        setCardOpen(true);
+        if (window.innerWidth > 900) setCardOpen(true);
         return;
       }
     }
@@ -687,9 +695,13 @@ export function createHelixUi(
     });
   });
 
-  const onResize = () => drawCurve();
+  const onResize = () => {
+    syncHeader();
+    drawCurve();
+  };
   window.addEventListener('resize', onResize);
 
+  setCardOpen(cardOpen);
   renderLegend();
   renderCurveKey();
   renderCard();
@@ -722,6 +734,7 @@ export function createHelixUi(
     isPlaying: () => playing,
     playbackSpeed: () => SPEED_STEPS[speedIdx],
     setCardOpen,
+    isCardOpen: () => cardOpen,
     setDockOpen,
     isDockOpen: () => dockOpen,
     redraw: drawCurve,

@@ -723,11 +723,12 @@ button {
   position: absolute;
   top: 20px;
   left: var(--margin);
+  right: var(--margin);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .helix-toolbar-row {
@@ -735,6 +736,12 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  pointer-events: none;
+}
+
+.helix-toolbar-row > .helix-group {
+  pointer-events: auto;
 }
 
 .helix-group.is-hidden {
@@ -801,8 +808,8 @@ button {
 
 .helix-card-reopen {
   position: absolute;
-  top: 68px;
-  right: var(--margin);
+  top: 48px;
+  right: 0;
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.04em;
@@ -811,9 +818,18 @@ button {
   border: 1px solid rgba(244, 238, 224, 0.16);
   border-radius: 7px;
   background: rgba(7, 11, 22, 0.84);
+  white-space: nowrap;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease, color 0.15s ease;
+}
+
+.reopen-short {
+  display: none;
+}
+
+.dock-hide-short {
+  display: none;
 }
 
 .helix-card-reopen.is-visible {
@@ -978,6 +994,7 @@ button {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .helix-dock-right {
@@ -985,6 +1002,7 @@ button {
   align-items: center;
   gap: 10px;
   flex: none;
+  flex-shrink: 0;
 }
 
 .helix-speed {
@@ -1395,12 +1413,39 @@ button {
     display: none;
   }
 
+  .label-helix-model {
+    gap: 1px;
+    padding: 1px 4px;
+  }
+
+  .label-helix-model .hm-name {
+    font-size: 9.5px;
+    line-height: 1.12;
+  }
+
+  .label-helix-model .hm-metric {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+
+  .label-helix-core .hc-title {
+    font-size: 8px;
+  }
+
+  .label-helix-core .hc-score {
+    font-size: 9px;
+  }
+
   .helix-toolbar {
-    top: 58px;
+    top: 56px;
     left: var(--margin);
     right: var(--margin);
-    flex-wrap: wrap;
     gap: 5px;
+  }
+
+  .helix-toolbar-row {
+    gap: 6px;
+    align-items: center;
   }
 
   .helix-pill {
@@ -1408,23 +1453,115 @@ button {
     padding: 4px 7px;
   }
 
+  .helix-card-reopen {
+    position: static;
+    margin-left: auto;
+    font-size: 9.5px;
+    padding: 4px 8px;
+  }
+
+  .reopen-full {
+    display: none;
+  }
+
+  .reopen-short {
+    display: inline;
+  }
+
+  .dock-hide-full {
+    display: none;
+  }
+
+  .dock-hide-short {
+    display: inline;
+  }
+
   .helix-card {
     top: auto;
     left: var(--margin);
     right: var(--margin);
-    bottom: 158px;
+    bottom: 142px;
     width: auto;
-    padding: 10px 12px;
+    max-height: 55vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 11px 12px;
+    background: rgba(7, 11, 22, 0.97);
+    z-index: 10;
   }
 
-  .helix-card-reopen {
-    top: 96px;
-    right: var(--margin);
+  .helix-card.is-collapsed {
+    transform: translateY(14px);
+    visibility: hidden;
+  }
+
+  .helix-card-model {
+    font-size: 14.5px;
+  }
+
+  .helix-card-summary {
+    font-size: 11.5px;
+    margin-bottom: 8px;
+  }
+
+  .helix-metrics {
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+
+  .helix-metric {
+    padding: 5px 7px;
   }
 
   .helix-dock {
     bottom: 10px;
     padding: 8px 10px;
+  }
+
+  .helix-dock-head {
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+
+  .helix-dock-left {
+    gap: 5px;
+  }
+
+  .helix-speed {
+    min-width: 28px;
+    height: 22px;
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
+
+  .helix-play {
+    width: 22px;
+    height: 22px;
+  }
+
+  .helix-stepper {
+    gap: 2px;
+    padding: 1px 4px;
+  }
+
+  .helix-step-btn {
+    font-size: 10px;
+    padding: 1px 3px;
+  }
+
+  .helix-step-count {
+    font-size: 9.5px;
+    min-width: 28px;
+  }
+
+  .helix-date {
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .helix-dock-toggle {
+    font-size: 9.5px;
+    padding: 3px 6px;
   }
 
   .helix-dock-mini {
@@ -1438,7 +1575,77 @@ button {
   }
 
   .helix-curve-wrap {
-    height: 56px;
+    height: 54px;
+  }
+}
+
+@media (max-width: 600px) {
+  .helix-toolbar,
+  .helix-card,
+  .helix-dock {
+    left: 12px;
+    right: 12px;
+  }
+
+  .helix-dock-mini {
+    left: 12px;
+  }
+
+  .helix-headline {
+    display: none;
+  }
+
+  .helix-legend-row {
+    margin-top: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .helix-legend {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .helix-legend::-webkit-scrollbar {
+    display: none;
+  }
+
+  .helix-leg-btn {
+    flex: none;
+    white-space: nowrap;
+    font-size: 9.5px;
+    padding: 2px 5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .helix-toolbar-row {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .helix-toolbar-row > .helix-group:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .helix-card-reopen {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    margin-left: 0;
+  }
+
+  #helix-lens-group {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
   }
 }
 

@@ -380,6 +380,7 @@ export function createScene(
     onSelect: (id: BodyId | null) => void;
     onStation: (index: number) => void;
     onHelixSelect?: (release: TimedRelease) => void;
+    onHelixEmptyClick?: () => void;
     onHelixCoreHover?: (hovering: boolean) => void;
   },
 ): SceneHandle {
@@ -1381,6 +1382,8 @@ export function createScene(
       metricEl: HTMLSpanElement;
       release: TimedRelease | null;
       lastKey: string;
+      baseW: number;
+      baseH: number;
     }
   >();
   for (const lab of LAB_ORDER) {
@@ -1393,7 +1396,15 @@ export function createScene(
     const metricEl = document.createElement('span');
     metricEl.className = 'hm-metric';
     el.append(nameEl, metricEl);
-    const entry = { el, nameEl, metricEl, release: null as TimedRelease | null, lastKey: '' };
+    const entry = {
+      el,
+      nameEl,
+      metricEl,
+      release: null as TimedRelease | null,
+      lastKey: '',
+      baseW: 0,
+      baseH: 0,
+    };
     el.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (entry.release) hooks.onHelixSelect?.(entry.release);
@@ -1413,6 +1424,8 @@ export function createScene(
   helixCoreLabel.append(helixCoreTitle, helixCoreScore);
   labelLayer.appendChild(helixCoreLabel);
   let lastCoreScoreText = '';
+  let coreBaseW = 68;
+  let coreBaseH = 26;
   let helixCoreHovered = false;
 
   // 3D-anchored year labels along the ascending spine (Full Helix view only)
@@ -1665,13 +1678,18 @@ export function createScene(
       const activeModels = helixLayer.activeModels(helixState);
       const seenLabs = new Set<LabId>();
       const dockEl = document.getElementById('helix-dock');
+      const toolbarEl = document.querySelector<HTMLElement>('.helix-toolbar');
       const dockCollapsed = dockEl?.classList.contains('is-collapsed') ?? false;
       const dockTop = !dockCollapsed && dockEl ? dockEl.getBoundingClientRect().top : 0;
+      const toolbarBottom = toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0;
+      const topCutoffY = narrow
+        ? Math.max(60, toolbarBottom > 40 ? toolbarBottom + 10 : 124)
+        : 52;
       const dockCutoffY = dockCollapsed
-        ? height - 52
+        ? height - 54
         : dockTop > 200
-          ? dockTop - 8
-          : height - (narrow ? 158 : 182);
+          ? dockTop - 10
+          : height - (narrow ? 148 : 182);
 
       // Update Frontier Core 3D-anchored label right under the golden solar orb
       let peakIdx = frontierIndexAt(helixState.t);
@@ -1679,15 +1697,23 @@ export function createScene(
         peakIdx = Math.max(peakIdx, ...activeModels.map((m) => m.release.index));
       }
       const coreScoreText = `IDX ${peakIdx.toFixed(1)}`;
-      if (coreScoreText !== lastCoreScoreText) {
-        lastCoreScoreText = coreScoreText;
+      const coreTextKey = `${coreScoreText}|${narrow ? 'n' : 'w'}`;
+      if (coreTextKey !== lastCoreScoreText) {
+        lastCoreScoreText = coreTextKey;
         helixCoreScore.textContent = coreScoreText;
+        coreBaseW = helixCoreLabel.offsetWidth || (narrow ? 56 : 68);
+        coreBaseH = helixCoreLabel.offsetHeight || (narrow ? 22 : 26);
       }
       const coreProj = project3D(coreTarget, pose.homeDist);
-      const coreScale = clampN(coreProj.scale, 0.75, 1.3);
-      const coreYOff = (21 + frontierFrac * 9) * coreScale;
+      const coreScale = narrow
+        ? clampN(coreProj.scale * 0.94, 0.72, 1.05)
+        : clampN(coreProj.scale, 0.75, 1.3);
+      const coreYOff = (narrow ? 16 + frontierFrac * 7 : 21 + frontierFrac * 9) * coreScale;
       const coreY = coreProj.sy + coreYOff;
-      const coreClear = coreProj.onScreen && coreY > 48 && coreY < dockCutoffY;
+      const coreW = coreBaseW * coreScale;
+      const coreH = coreBaseH * coreScale;
+      const coreClear =
+        coreProj.onScreen && coreY >= topCutoffY && coreY + coreH <= dockCutoffY;
       setLayerStyle(
         helixCoreLabel,
         `translate3d(${coreProj.sx.toFixed(1)}px, ${coreY.toFixed(1)}px, 0) translate(-50%, 0) scale(${coreScale.toFixed(3)})`,
@@ -1702,7 +1728,12 @@ export function createScene(
           continue;
         }
         const yp = project3D(yr.anchor.pos, pose.homeDist);
-        const yClear = yp.onScreen && yp.sy > 52 && yp.sy < dockCutoffY && yp.sx > 24 && yp.sx < width - 24;
+        const yClear =
+          yp.onScreen &&
+          yp.sy > topCutoffY &&
+          yp.sy < dockCutoffY &&
+          yp.sx > 24 &&
+          yp.sx < width - 24;
         const unlocked = yr.anchor.t <= helixState.t + 0.02;
         setLayerStyle(
           yr.el,
@@ -1711,16 +1742,17 @@ export function createScene(
         );
       }
 
-      // Track placed label boxes so tilted 3D views never stack labels on top of each other
-      const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
-      if (coreClear) {
-        placedBoxes.push({
-          l: coreProj.sx - 34 * coreScale,
-          r: coreProj.sx + 34 * coreScale,
-          t: coreY - 2,
-          b: coreY + 26 * coreScale,
-        });
-      }
+      // Build candidate label boxes and run iterative 2D AABB collision resolution
+      const coreBox = coreClear
+        ? {
+            l: coreProj.sx - coreW / 2,
+            r: coreProj.sx + coreW / 2,
+            t: coreY,
+            b: coreY + coreH,
+            cx: coreProj.sx,
+            cy: coreY + coreH / 2,
+          }
+        : null;
 
       // Sort priority: selected model first, then nearest to camera
       const projectedModels = activeModels.map((m) => ({
@@ -1732,69 +1764,215 @@ export function createScene(
         return a.proj.ndcZ - b.proj.ndcZ;
       });
 
+      const padEdgeX = narrow ? 8 : 16;
+      const minBoundX = padEdgeX;
+      const maxBoundX = width - padEdgeX;
+      const gapX = narrow ? 5 : 6;
+      const gapY = narrow ? 4 : 4;
+
+      interface ResolvedLabel {
+        m: ActiveHelixModel;
+        entry: {
+          el: HTMLButtonElement;
+          nameEl: HTMLSpanElement;
+          metricEl: HTMLSpanElement;
+          release: TimedRelease | null;
+          lastKey: string;
+          baseW: number;
+          baseH: number;
+        };
+        s: number;
+        w: number;
+        h: number;
+        cx: number;
+        cy: number;
+        anchorX: number;
+        anchorY: number;
+        onScreen: boolean;
+      }
+
+      const resolved: ResolvedLabel[] = [];
+      const placedStatic: Array<{ l: number; r: number; t: number; b: number }> = coreBox
+        ? [{ l: coreBox.l, r: coreBox.r, t: coreBox.t, b: coreBox.b }]
+        : [];
+
       for (const { m, proj } of projectedModels) {
         const entry = helixModelEls.get(m.lab);
         if (!entry) continue;
         seenLabs.add(m.lab);
         entry.release = m.release;
-        const displayName = m.release.shortLabel && m.release.model.length > 15 ? m.release.shortLabel : m.release.model;
-        const textKey = `${m.release.id}|${displayName}|${m.metricText}`;
+        const displayName =
+          narrow && m.release.shortLabel
+            ? m.release.shortLabel
+            : m.release.shortLabel && m.release.model.length > 15
+              ? m.release.shortLabel
+              : m.release.model;
+        const textKey = `${m.release.id}|${displayName}|${m.metricText}|${narrow ? 'n' : 'w'}`;
         if (entry.lastKey !== textKey) {
           entry.lastKey = textKey;
           entry.nameEl.textContent = displayName;
           entry.metricEl.textContent = m.metricText;
+          entry.baseW = 0;
+          entry.baseH = 0;
         }
         entry.el.classList.toggle('is-selected', m.isSelected);
         entry.el.classList.toggle('is-dim', m.dimmed);
-        const s = clampN(proj.scale, 0.72, 1.32);
-        const yOff = (m.isSelected ? 27 : 21) * s;
-        const wEst = Math.max(66, displayName.length * 7.2 + 12) * s;
-        const hEst = 33 * s;
+        if (entry.baseW === 0 || entry.baseH === 0) {
+          entry.baseW =
+            entry.el.offsetWidth ||
+            Math.max(narrow ? 54 : 66, displayName.length * (narrow ? 6.0 : 7.2) + 12);
+          entry.baseH = entry.el.offsetHeight || (narrow ? 26 : 33);
+        }
 
-        const collidesAt = (cx: number, topY: number) =>
-          placedBoxes.some(
+        const s = narrow
+          ? clampN(proj.scale * 0.94, 0.72, 1.04)
+          : clampN(proj.scale, 0.72, 1.32);
+        const w = entry.baseW * s;
+        const h = entry.baseH * s;
+        const yOff = (m.isSelected ? (narrow ? 21 : 27) : narrow ? 16 : 21) * s;
+
+        const collidesStatic = (cx: number, topY: number) =>
+          placedStatic.some(
             (p) =>
-              cx - wEst / 2 < p.r + 4 &&
-              cx + wEst / 2 > p.l - 4 &&
-              topY < p.b + 3 &&
-              topY + hEst > p.t - 3,
+              cx - w / 2 < p.r + gapX &&
+              cx + w / 2 > p.l - gapX &&
+              topY < p.b + gapY &&
+              topY + h > p.t - gapY,
           );
 
-        // Prefer cleanly below the emblem; if near bottom dock or crowded, flip above or nudge
-        let finalY = proj.sy + yOff;
-        if (finalY + hEst > dockCutoffY || collidesAt(proj.sx, finalY)) {
-          const aboveY = proj.sy - yOff - hEst + 4;
-          const lowerY = finalY + 26 * s;
-          if (aboveY > 54 && !collidesAt(proj.sx, aboveY)) {
-            finalY = aboveY;
-          } else if (lowerY + hEst < dockCutoffY && !collidesAt(proj.sx, lowerY)) {
-            finalY = lowerY;
-          } else if (aboveY > 48) {
-            finalY = aboveY;
+        const clampCx = (x: number) => clampN(x, minBoundX + w / 2, maxBoundX - w / 2);
+        const clampTop = (y: number) => clampN(y, topCutoffY, dockCutoffY - h);
+
+        // Try clean candidate positions around the emblem before iterative relaxation
+        const candidates: Array<[number, number]> = [
+          [clampCx(proj.sx), proj.sy + yOff],
+          [clampCx(proj.sx), proj.sy - yOff - h + 4],
+          [clampCx(proj.sx + w * 0.55 + 14 * s), proj.sy - h / 2],
+          [clampCx(proj.sx - w * 0.55 - 14 * s), proj.sy - h / 2],
+          [clampCx(proj.sx), proj.sy + yOff + h + gapY],
+          [clampCx(proj.sx), proj.sy - yOff - h * 2 - gapY],
+        ];
+        let bestCx = clampCx(proj.sx);
+        let bestTop = clampTop(proj.sy + yOff);
+        for (const [candX, candTop] of candidates) {
+          if (candTop >= topCutoffY && candTop + h <= dockCutoffY && !collidesStatic(candX, candTop)) {
+            bestCx = candX;
+            bestTop = candTop;
+            break;
           }
         }
 
-        const clear =
-          proj.onScreen &&
-          finalY > 48 &&
-          finalY + hEst <= dockCutoffY &&
-          proj.sx > 24 &&
-          proj.sx < width - 24;
-        if (clear) {
-          placedBoxes.push({
-            l: proj.sx - wEst / 2,
-            r: proj.sx + wEst / 2,
-            t: finalY,
-            b: finalY + hEst,
+        const onScreen = proj.onScreen && proj.sx > -40 && proj.sx < width + 40;
+        if (onScreen) {
+          placedStatic.push({
+            l: bestCx - w / 2,
+            r: bestCx + w / 2,
+            t: bestTop,
+            b: bestTop + h,
           });
         }
-        const op = !clear ? '0' : m.dimmed ? '0.26' : m.isSelected ? '1' : '0.92';
+
+        resolved.push({
+          m,
+          entry,
+          s,
+          w,
+          h,
+          cx: bestCx,
+          cy: bestTop + h / 2,
+          anchorX: proj.sx,
+          anchorY: proj.sy,
+          onScreen,
+        });
+      }
+
+      // Iterative pairwise 2D AABB separation + Frontier Core avoidance + viewport clamping
+      const visibleItems = resolved.filter((r) => r.onScreen);
+      const halfSpanY = Math.max(10, dockCutoffY - topCutoffY);
+      const clampItem = (it: ResolvedLabel) => {
+        it.cx = clampN(it.cx, minBoundX + it.w / 2, maxBoundX - it.w / 2);
+        it.cy = clampN(it.cy, topCutoffY + it.h / 2, topCutoffY + halfSpanY - it.h / 2);
+      };
+
+      const maxIter = narrow ? 12 : 8;
+      for (let iter = 0; iter < maxIter; iter++) {
+        let moved = false;
+
+        // 1) Keep every label clear of the fixed Frontier Core label
+        if (coreBox) {
+          for (const it of visibleItems) {
+            const minDx = it.w / 2 + (coreBox.r - coreBox.l) / 2 + gapX;
+            const minDy = it.h / 2 + (coreBox.b - coreBox.t) / 2 + gapY;
+            const dx = it.cx - coreBox.cx;
+            const dy = it.cy - coreBox.cy;
+            const ox = minDx - Math.abs(dx);
+            const oy = minDy - Math.abs(dy);
+            if (ox > 0 && oy > 0) {
+              moved = true;
+              if (oy <= ox * 1.15) {
+                const dir = dy === 0 ? (it.anchorY >= coreBox.cy ? 1 : -1) : Math.sign(dy);
+                it.cy += dir * (oy + 0.5);
+              } else {
+                const dir = dx === 0 ? (it.anchorX >= coreBox.cx ? 1 : -1) : Math.sign(dx);
+                it.cx += dir * (ox + 0.5);
+              }
+              clampItem(it);
+            }
+          }
+        }
+
+        // 2) Separate every overlapping pair of model labels
+        for (let i = 0; i < visibleItems.length; i++) {
+          const a = visibleItems[i];
+          for (let j = i + 1; j < visibleItems.length; j++) {
+            const b = visibleItems[j];
+            const minDx = (a.w + b.w) / 2 + gapX;
+            const minDy = (a.h + b.h) / 2 + gapY;
+            const dx = b.cx - a.cx;
+            const dy = b.cy - a.cy;
+            const ox = minDx - Math.abs(dx);
+            const oy = minDy - Math.abs(dy);
+            if (ox > 0 && oy > 0) {
+              moved = true;
+              const weightA = a.m.isSelected && !b.m.isSelected ? 0.25 : 0.5;
+              const weightB = 1 - weightA;
+              if (oy <= ox * 1.15) {
+                const dir =
+                  dy === 0 ? (b.anchorY >= a.anchorY ? 1 : -1) : Math.sign(dy);
+                const push = oy + 0.5;
+                a.cy -= dir * push * weightA;
+                b.cy += dir * push * weightB;
+              } else {
+                const dir =
+                  dx === 0 ? (b.anchorX >= a.anchorX ? 1 : -1) : Math.sign(dx);
+                const push = ox + 0.5;
+                a.cx -= dir * push * weightA;
+                b.cx += dir * push * weightB;
+              }
+              clampItem(a);
+              clampItem(b);
+            }
+          }
+        }
+
+        if (!moved) break;
+      }
+
+      for (const it of resolved) {
+        const finalTop = it.cy - it.h / 2;
+        const clear =
+          it.onScreen &&
+          finalTop >= topCutoffY - 1 &&
+          finalTop + it.h <= dockCutoffY + 1 &&
+          it.cx - it.w / 2 >= minBoundX - 1 &&
+          it.cx + it.w / 2 <= maxBoundX + 1;
+        const op = !clear ? '0' : it.m.dimmed ? '0.26' : it.m.isSelected ? '1' : '0.92';
         setLayerStyle(
-          entry.el,
-          `translate3d(${proj.sx.toFixed(1)}px, ${finalY.toFixed(1)}px, 0) translate(-50%, 0) scale(${s.toFixed(3)})`,
+          it.entry.el,
+          `translate3d(${it.cx.toFixed(1)}px, ${finalTop.toFixed(1)}px, 0) translate(-50%, 0) scale(${it.s.toFixed(3)})`,
           op,
         );
-        entry.el.style.pointerEvents = clear ? 'auto' : 'none';
+        it.entry.el.style.pointerEvents = clear ? 'auto' : 'none';
       }
 
       for (const [lab, entry] of helixModelEls) {
@@ -2085,6 +2263,7 @@ export function createScene(
         helixState,
       );
       if (hit) hooks.onHelixSelect?.(hit);
+      else hooks.onHelixEmptyClick?.();
       return;
     }
     const id = pick(ev.clientX, ev.clientY);

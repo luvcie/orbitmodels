@@ -669,6 +669,219 @@ check('mobile shows active caption + index', mSnap.captions.some((c) => c.active
 await mPage.screenshot({ path: `${SHOTS}/09-mobile.png` });
 await mobile.close();
 
+// ===========================================================================
+// 4. Samsung S22 Mobile Helix (360x780, dpr=3, touch)
+// ===========================================================================
+group('Mobile Helix Samsung S22 (360x780)');
+const s22 = await browser.newContext({
+  viewport: { width: 360, height: 780 },
+  deviceScaleFactor: 3,
+  hasTouch: true,
+});
+const s22Page = await s22.newPage();
+wire(s22Page, 's22-helix');
+await s22Page.goto(`${URL}#helix`, { waitUntil: 'load' });
+await s22Page.waitForFunction(() => window.__orbit && window.__orbit.scene && window.__orbit.mode === 'helix');
+await s22Page.waitForTimeout(700);
+
+const mHelix = await s22Page.evaluate(() => {
+  const box = (el) => {
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, w: b.width, h: b.height };
+  };
+  const toolbarItems = [
+    ...document.querySelectorAll('.helix-toolbar .helix-pill'),
+    document.getElementById('helix-card-reopen'),
+  ]
+    .filter(Boolean)
+    .map((el) => ({
+      name: el.id || el.textContent.trim(),
+      ...box(el),
+    }));
+  const mastControls = box(document.querySelector('.masthead .controls'));
+  const dockBox = box(document.getElementById('helix-dock'));
+  const dockHeadItems = [
+    document.getElementById('helix-play'),
+    document.getElementById('helix-speed'),
+    document.querySelector('.helix-stepper'),
+    document.getElementById('helix-date'),
+    document.getElementById('helix-dock-hide'),
+  ]
+    .filter(Boolean)
+    .map((el) => ({
+      name: el.id || el.className,
+      text: el.textContent.trim(),
+      ...box(el),
+    }));
+  const legendTops = [...document.querySelectorAll('.helix-leg-btn')].map((el) =>
+    Math.round(el.getBoundingClientRect().top),
+  );
+  const modelLabels = [...document.querySelectorAll('.label-helix-model')]
+    .map((el) => ({
+      name: el.querySelector('.hm-name')?.textContent?.trim() ?? '',
+      opacity: parseFloat(el.style.opacity || '0'),
+      ...box(el),
+    }))
+    .filter((l) => l.opacity > 0.5);
+  const coreEl = document.querySelector('.label-helix-core');
+  const coreLabel = coreEl
+    ? {
+        name: 'FRONTIER',
+        opacity: parseFloat(coreEl.style.opacity || '0'),
+        ...box(coreEl),
+      }
+    : null;
+  const toolbarBox = box(document.querySelector('.helix-toolbar'));
+  return {
+    mode: window.__orbit.mode,
+    cardCollapsed: document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+    reopenVisible: document.getElementById('helix-card-reopen')?.classList.contains('is-visible') ?? false,
+    reopenText: document.getElementById('helix-card-reopen')?.innerText?.trim() ?? '',
+    mastControls,
+    toolbarBox,
+    toolbarItems,
+    dockBox,
+    dockHeadItems,
+    legendTops,
+    modelLabels,
+    coreLabel,
+  };
+});
+
+check(
+  'opening /#helix on 360x780 starts with Research Card collapsed and Details pill visible',
+  mHelix.mode === 'helix' && mHelix.cardCollapsed && mHelix.reopenVisible,
+  `collapsed=${mHelix.cardCollapsed} reopenVisible=${mHelix.reopenVisible} text="${mHelix.reopenText}"`,
+);
+
+{
+  const tbHits = [];
+  for (let i = 0; i < mHelix.toolbarItems.length; i++) {
+    if (mHelix.mastControls && overlap(mHelix.toolbarItems[i], mHelix.mastControls, 1)) {
+      tbHits.push(`${mHelix.toolbarItems[i].name} x masthead`);
+    }
+    for (let j = i + 1; j < mHelix.toolbarItems.length; j++) {
+      if (overlap(mHelix.toolbarItems[i], mHelix.toolbarItems[j], 1)) {
+        tbHits.push(`${mHelix.toolbarItems[i].name} x ${mHelix.toolbarItems[j].name}`);
+      }
+    }
+  }
+  const tbInBounds = mHelix.toolbarItems.every((b) => b.left >= 0 && b.right <= 360);
+  check(
+    'zero overlap among toolbar buttons, Details pill, and masthead on 360x780',
+    tbHits.length === 0 && tbInBounds,
+    tbHits.length ? tbHits.join('; ') : `all ${mHelix.toolbarItems.length} buttons clean`,
+  );
+}
+
+{
+  const dhHits = [];
+  for (let i = 0; i < mHelix.dockHeadItems.length; i++) {
+    for (let j = i + 1; j < mHelix.dockHeadItems.length; j++) {
+      if (overlap(mHelix.dockHeadItems[i], mHelix.dockHeadItems[j], 1)) {
+        dhHits.push(`${mHelix.dockHeadItems[i].name} x ${mHelix.dockHeadItems[j].name}`);
+      }
+    }
+  }
+  const dhInBounds = mHelix.dockHeadItems.every(
+    (b) => b.left >= mHelix.dockBox.left && b.right <= mHelix.dockBox.right + 1,
+  );
+  check(
+    'zero overlap in bottom dock header (Play, Speed, Stepper, Date, Hide) on 360x780',
+    dhHits.length === 0 && dhInBounds,
+    dhHits.length
+      ? dhHits.join('; ')
+      : mHelix.dockHeadItems.map((b) => `${b.name}(${fmt(b.left, 0)}..${fmt(b.right, 0)})`).join(', '),
+  );
+}
+
+{
+  const minTop = Math.min(...mHelix.legendTops);
+  const maxTop = Math.max(...mHelix.legendTops);
+  check(
+    'bottom legend stays single-row horizontally scrollable on 360x780',
+    mHelix.legendTops.length === 9 && maxTop - minTop <= 4,
+    `tops=${minTop}..${maxTop} dockH=${fmt(mHelix.dockBox.h, 0)}px`,
+  );
+}
+
+{
+  const lblBoxes = [...mHelix.modelLabels];
+  if (mHelix.coreLabel && mHelix.coreLabel.opacity > 0.5) lblBoxes.push(mHelix.coreLabel);
+  const lblHits = [];
+  for (let i = 0; i < lblBoxes.length; i++) {
+    for (let j = i + 1; j < lblBoxes.length; j++) {
+      if (overlap(lblBoxes[i], lblBoxes[j], 1)) {
+        lblHits.push(`${lblBoxes[i].name} x ${lblBoxes[j].name}`);
+      }
+    }
+  }
+  const inSafeZone = mHelix.modelLabels.every(
+    (l) =>
+      l.left >= 0 &&
+      l.right <= 360 &&
+      l.top >= mHelix.toolbarBox.bottom - 2 &&
+      l.bottom <= mHelix.dockBox.top + 2,
+  );
+  check(
+    'all 9 3D Helix labels visible with zero pairwise or Frontier Core overlaps at 360x780',
+    mHelix.modelLabels.length === 9 && lblHits.length === 0 && inSafeZone,
+    `visible=${mHelix.modelLabels.length}/9 hits=[${lblHits.join('; ')}] inSafeZone=${inSafeZone}`,
+  );
+}
+
+await s22Page.screenshot({ path: `${SHOTS}/16-mobile-helix.png` });
+
+// Tap Details reopen button -> card opens cleanly inside viewport -> screenshot -> close -> collapses
+await s22Page.tap('#helix-card-reopen');
+await s22Page.waitForTimeout(300);
+const cardOpenState = await s22Page.evaluate(() => {
+  const card = document.getElementById('helix-card');
+  const b = card?.getBoundingClientRect();
+  const dockTop = document.getElementById('helix-dock')?.getBoundingClientRect().top ?? 780;
+  return {
+    collapsed: card?.classList.contains('is-collapsed') ?? true,
+    rect: b ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom, h: b.height } : null,
+    dockTop,
+  };
+});
+check(
+  'tapping Details opens Research Card cleanly inside 360x780 viewport above dock',
+  !cardOpenState.collapsed &&
+    cardOpenState.rect &&
+    cardOpenState.rect.left >= 0 &&
+    cardOpenState.rect.right <= 360 &&
+    cardOpenState.rect.top >= 0 &&
+    cardOpenState.rect.bottom <= cardOpenState.dockTop + 2,
+  JSON.stringify(cardOpenState),
+);
+await s22Page.screenshot({ path: `${SHOTS}/17-mobile-helix-card.png` });
+
+await s22Page.tap('.helix-card-close');
+await s22Page.waitForTimeout(250);
+const cardClosedAgain = await s22Page.evaluate(() => ({
+  collapsed: document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+  reopenVisible: document.getElementById('helix-card-reopen')?.classList.contains('is-visible') ?? false,
+}));
+check(
+  'tapping close X collapses mobile Research Card again',
+  cardClosedAgain.collapsed && cardClosedAgain.reopenVisible,
+  JSON.stringify(cardClosedAgain),
+);
+
+// Tap Details again, then tap empty canvas to confirm outside-tap dismisses card
+await s22Page.tap('#helix-card-reopen');
+await s22Page.waitForTimeout(250);
+await s22Page.mouse.click(24, 175);
+await s22Page.waitForTimeout(250);
+const cardDismissedOutside = await s22Page.evaluate(
+  () => document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+);
+check('tapping outside on empty canvas dismisses mobile Research Card', cardDismissedOutside);
+
+await s22.close();
+
 await browser.close();
 
 console.log(`\nSummary: ${passed} passed, ${failures.length} failed`);

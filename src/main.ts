@@ -32,7 +32,7 @@ const sound = createSound();
 function helixHomePose(): CameraTarget {
   const narrow = window.innerWidth <= 900;
   return narrow
-    ? { yaw: 0.08, elev: 1.05, depth: 0.1, panX: 0, panY: -12 }
+    ? { yaw: 0.08, elev: 1.12, depth: 0.02, panX: 0, panY: -2 }
     : { yaw: 0.08, elev: 1.05, depth: 0.05, panX: 34, panY: -22 };
 }
 
@@ -193,6 +193,11 @@ const scene = createScene(canvas, motion, {
     helixUi.setCardOpen(true);
     helixUi.sync(scene.helixState());
   },
+  onHelixEmptyClick() {
+    if (window.innerWidth <= 900 && helixUi.isCardOpen()) {
+      helixUi.setCardOpen(false);
+    }
+  },
   onHelixCoreHover(on) {
     setHelixCoreTip(on);
   },
@@ -206,7 +211,7 @@ function stepHelixMilestone(delta: -1 | 1) {
   const next = pool[Math.max(0, Math.min(pool.length - 1, idx + delta))];
   if (!next) return;
   scene.setHelixState({ t: next.t, selectedId: next.id });
-  helixUi.setCardOpen(true);
+  if (window.innerWidth > 900) helixUi.setCardOpen(true);
   helixUi.sync(scene.helixState());
   void sound.start();
   syncSoundUi();
@@ -240,7 +245,7 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
       const first = labFirstRelease(lab);
       if (!first) return;
       scene.setHelixState({ t: first.t, selectedId: first.id, soloLab: null });
-      helixUi.setCardOpen(true);
+      if (window.innerWidth > 900) helixUi.setCardOpen(true);
       helixUi.sync(scene.helixState());
       void sound.start();
       syncSoundUi();
@@ -253,7 +258,7 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
       scene.setHelixState({ soloLab: lab });
     } else {
       scene.setHelixState({ selectedId: activeRel.id, soloLab: null });
-      helixUi.setCardOpen(true);
+      if (window.innerWidth > 900) helixUi.setCardOpen(true);
       void sound.start();
       syncSoundUi();
       sound.chime(TIMED_RELEASES.indexOf(activeRel));
@@ -297,6 +302,7 @@ function setMode(next: 'cycle' | 'helix', instant = motion.reduced) {
 
   if (isHelix) {
     setHoverState(null);
+    if (window.innerWidth <= 900) helixUi.setCardOpen(false);
     const home = helixPoseFor(scene.helixState().view);
     orbit.setHomePose(home);
     orbit.flyTo(home, 680, instant);
