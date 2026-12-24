@@ -193,7 +193,7 @@ group('Draggable You are here pin');
 group('Hover & Click interaction');
 const gemPos = await page.evaluate(() => window.__orbit.scene.bodyScreenPosition('gemini'));
 await page.mouse.move(gemPos.x, gemPos.y);
-await page.waitForTimeout(250);
+await page.waitForFunction(() => window.__orbit.hovered === 'gemini', null, { timeout: 2500 });
 s = await snapshot(page);
 check('hover picks Gemini', s.hovered === 'gemini' && s.tipVisible, `hovered=${s.hovered}`);
 await page.screenshot({ path: `${SHOTS}/02-hover.png` });
@@ -269,6 +269,28 @@ s = await snapshot(page);
 check('sound toggle flips state and starts Web Audio', s.soundOn === false && s.soundState === 'running', `on=${s.soundOn} state=${s.soundState}`);
 await page.click('#sound-toggle');
 await desktop.close();
+
+// ===========================================================================
+// 1b. Shared #pin=x,z URL in a fresh browser context
+// ===========================================================================
+group('Shared pin URL');
+const sharedCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+const sharedPage = await sharedCtx.newPage();
+wire(sharedPage, 'shared-pin');
+await sharedPage.goto(`${URL}#pin=-18.5,-15.0`, { waitUntil: 'load' });
+await sharedPage.waitForFunction(() => window.__orbit && window.__orbit.scene);
+await sharedPage.waitForTimeout(300);
+const shared = await sharedPage.evaluate(() => ({
+  world: window.__orbit.scene.pinWorld(),
+  docked: document.getElementById('pin').classList.contains('is-docked'),
+  placed: document.getElementById('pin').classList.contains('is-placed'),
+}));
+check(
+  'opening shared #pin=-18.5,-15.0 link restores marker at exact 3D coordinates',
+  !!shared.world && near(shared.world.x, -18.5, 0.05) && near(shared.world.z, -15.0, 0.05) && shared.placed && !shared.docked,
+  shared.world ? `${shared.world.x},${shared.world.z}` : 'null',
+);
+await sharedCtx.close();
 
 // ===========================================================================
 // 2. Desktop 1280x720

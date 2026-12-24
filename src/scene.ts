@@ -1059,12 +1059,23 @@ export function createScene(
     return { x: clampN(x, -190, 210), y: 2.0, z: clampN(z, -140, 140) };
   };
 
-  const loadInitialPin = (): Vec3 | null => {
+  const parsePinFromLocation = (): Vec3 | null => {
     const hash = window.location.hash;
     if (hash.startsWith('#pin=')) {
-      const parsed = parsePinCoords(hash.slice(5));
+      const parsed = parsePinCoords(decodeURIComponent(hash.slice(5)));
       if (parsed) return parsed;
     }
+    const qPin = new URLSearchParams(window.location.search).get('pin');
+    if (qPin) {
+      const parsed = parsePinCoords(qPin);
+      if (parsed) return parsed;
+    }
+    return null;
+  };
+
+  const loadInitialPin = (): Vec3 | null => {
+    const fromUrl = parsePinFromLocation();
+    if (fromUrl) return fromUrl;
     try {
       return parsePinCoords(window.localStorage.getItem(PIN_STORAGE_KEY));
     } catch {
@@ -1080,17 +1091,23 @@ export function createScene(
       if (pos) {
         const val = `${pos.x.toFixed(1)},${pos.z.toFixed(1)}`;
         window.localStorage.setItem(PIN_STORAGE_KEY, val);
-        window.history.replaceState(null, '', `#pin=${val}`);
+        window.history.replaceState(null, '', `${window.location.pathname}#pin=${val}`);
       } else {
         window.localStorage.removeItem(PIN_STORAGE_KEY);
-        if (window.location.hash.startsWith('#pin=')) {
-          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        if (window.location.hash.startsWith('#pin=') || window.location.search.includes('pin=')) {
+          window.history.replaceState(null, '', window.location.pathname);
         }
       }
     } catch {
       /* storage/history optional */
     }
   };
+
+  const onHashChange = () => {
+    pinWorldPos = parsePinFromLocation();
+    syncPinClasses();
+  };
+  window.addEventListener('hashchange', onHashChange);
 
   const syncPinClasses = () => {
     const dragging = pinDrag !== null;
@@ -1782,6 +1799,7 @@ export function createScene(
       pinEl.removeEventListener('pointerup', onPinUp);
       pinEl.removeEventListener('pointercancel', onPinUp);
       pinEl.removeEventListener('dblclick', onPinDblClick);
+      window.removeEventListener('hashchange', onHashChange);
       renderer.dispose();
     },
     hoveredBody: () => hoveredId,
