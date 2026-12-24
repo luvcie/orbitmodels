@@ -1374,6 +1374,8 @@ export function createScene(
   });
 
   // 3D-anchored active model labels (Helix mode: one reusable button per lab, clickable)
+  const labPriority = new Map<LabId, number>(LAB_ORDER.map((lab, idx) => [lab, idx]));
+  let wasHelix = false;
   const helixModelEls = new Map<
     LabId,
     {
@@ -1384,6 +1386,9 @@ export function createScene(
       lastKey: string;
       baseW: number;
       baseH: number;
+      offX: number;
+      offY: number;
+      hasPos: boolean;
     }
   >();
   for (const lab of LAB_ORDER) {
@@ -1404,6 +1409,9 @@ export function createScene(
       lastKey: '',
       baseW: 0,
       baseH: 0,
+      offX: 0,
+      offY: 0,
+      hasPos: false,
     };
     el.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1675,6 +1683,13 @@ export function createScene(
       }
     };
 
+    if (!isHelix && wasHelix) {
+      for (const entry of helixModelEls.values()) {
+        entry.hasPos = false;
+      }
+    }
+    wasHelix = isHelix;
+
     if (isHelix) {
       const activeModels = helixLayer.activeModels(helixState);
       const seenLabs = new Set<LabId>();
@@ -1755,14 +1770,14 @@ export function createScene(
           }
         : null;
 
-      // Sort priority: selected model first, then nearest to camera
+      // Stable priority: selected model first, then fixed lab order (never flips on depth crossings)
       const projectedModels = activeModels.map((m) => ({
         m,
         proj: project3D(m.pos, pose.homeDist),
       }));
       projectedModels.sort((a, b) => {
         if (a.m.isSelected !== b.m.isSelected) return a.m.isSelected ? -1 : 1;
-        return a.proj.ndcZ - b.proj.ndcZ;
+        return (labPriority.get(a.m.lab) ?? 0) - (labPriority.get(b.m.lab) ?? 0);
       });
 
       const padEdgeX = narrow ? 8 : 16;
@@ -1770,6 +1785,7 @@ export function createScene(
       const maxBoundX = width - padEdgeX;
       const gapX = narrow ? 5 : 6;
       const gapY = narrow ? 4 : 4;
+      const returnPull = motion.reduced ? 1 : 1 - Math.exp(-dt * 5.5);
 
       interface ResolvedLabel {
         m: ActiveHelixModel;
@@ -1781,6 +1797,9 @@ export function createScene(
           lastKey: string;
           baseW: number;
           baseH: number;
+          offX: number;
+          offY: number;
+          hasPos: boolean;
         };
         s: number;
         w: number;
@@ -1793,9 +1812,6 @@ export function createScene(
       }
 
       const resolved: ResolvedLabel[] = [];
-      const placedStatic: Array<{ l: number; r: number; t: number; b: number }> = coreBox
-        ? [{ l: coreBox.l, r: coreBox.r, t: coreBox.t, b: coreBox.b }]
-        : [];
 
       for (const { m, proj } of projectedModels) {
         const entry = helixModelEls.get(m.lab);
@@ -1832,45 +1848,20 @@ export function createScene(
         const h = entry.baseH * s;
         const yOff = (m.isSelected ? (narrow ? 21 : 27) : narrow ? 16 : 21) * s;
 
-        const collidesStatic = (cx: number, topY: number) =>
-          placedStatic.some(
-            (p) =>
-              cx - w / 2 < p.r + gapX &&
-              cx + w / 2 > p.l - gapX &&
-              topY < p.b + gapY &&
-              topY + h > p.t - gapY,
-          );
-
         const clampCx = (x: number) => clampN(x, minBoundX + w / 2, maxBoundX - w / 2);
-        const clampTop = (y: number) => clampN(y, topCutoffY, dockCutoffY - h);
-
-        // Try clean candidate positions around the emblem before iterative relaxation
-        const candidates: Array<[number, number]> = [
-          [clampCx(proj.sx), proj.sy + yOff],
-          [clampCx(proj.sx), proj.sy - yOff - h + 4],
-          [clampCx(proj.sx + w * 0.55 + 14 * s), proj.sy - h / 2],
-          [clampCx(proj.sx - w * 0.55 - 14 * s), proj.sy - h / 2],
-          [clampCx(proj.sx), proj.sy + yOff + h + gapY],
-          [clampCx(proj.sx), proj.sy - yOff - h * 2 - gapY],
-        ];
-        let bestCx = clampCx(proj.sx);
-        let bestTop = clampTop(proj.sy + yOff);
-        for (const [candX, candTop] of candidates) {
-          if (candTop >= topCutoffY && candTop + h <= dockCutoffY && !collidesStatic(candX, candTop)) {
-            bestCx = candX;
-            bestTop = candTop;
-            break;
-          }
-        }
+        const clampCy = (y: number) => clampN(y, topCutoffY + h / 2, dockCutoffY - h / 2);
+        const homeCx = clampCx(proj.sx);
+        const homeCy = clampCy(proj.sy + yOff + h / 2);
 
         const onScreen = proj.onScreen && proj.sx > -40 && proj.sx < width + 40;
-        if (onScreen) {
-          placedStatic.push({
-            l: bestCx - w / 2,
-            r: bestCx + w / 2,
-            t: bestTop,
-            b: bestTop + h,
-          });
+        let startCx = homeCx;
+        let startCy = homeCy;
+        if (onScreen && entry.hasPos && !motion.reduced) {
+          // Warm-start from last frame's smoothed anchor-relative offset and gently pull toward home
+          const prevCx = proj.sx + entry.offX;
+          const prevCy = proj.sy + entry.offY;
+          startCx = clampCx(prevCx + (homeCx - prevCx) * returnPull);
+          startCy = clampCy(prevCy + (homeCy - prevCy) * returnPull);
         }
 
         resolved.push({
@@ -1879,15 +1870,15 @@ export function createScene(
           s,
           w,
           h,
-          cx: bestCx,
-          cy: bestTop + h / 2,
+          cx: startCx,
+          cy: startCy,
           anchorX: proj.sx,
           anchorY: proj.sy,
           onScreen,
         });
       }
 
-      // Iterative pairwise 2D AABB separation + Frontier Core avoidance + viewport clamping
+      // Continuous boundary-projection AABB solver: slides smoothly around corners without axis-flip jumps
       const visibleItems = resolved.filter((r) => r.onScreen);
       const halfSpanY = Math.max(10, dockCutoffY - topCutoffY);
       const clampItem = (it: ResolvedLabel) => {
@@ -1895,61 +1886,69 @@ export function createScene(
         it.cy = clampN(it.cy, topCutoffY + it.h / 2, topCutoffY + halfSpanY - it.h / 2);
       };
 
-      const maxIter = narrow ? 12 : 8;
+      const pushVector = (
+        dx: number,
+        dy: number,
+        minDx: number,
+        minDy: number,
+        fallbackDirY: number,
+      ): [number, number] | null => {
+        const ox = minDx - Math.abs(dx);
+        const oy = minDy - Math.abs(dy);
+        if (ox <= 0 || oy <= 0) return null;
+        const u = dx / minDx;
+        let v = dy / minDy;
+        const maxUV = Math.max(Math.abs(u), Math.abs(v));
+        if (maxUV < 0.14) {
+          return [0, fallbackDirY * (oy + 0.5)];
+        }
+        if (Math.abs(v) < 0.08 && Math.abs(u) > 0.72) {
+          v = fallbackDirY * 0.08;
+        }
+        const m = Math.max(Math.abs(u), Math.abs(v));
+        const scale = 1 / m - 1 + 0.015;
+        return [u * minDx * scale, v * minDy * scale];
+      };
+
+      const maxIter = narrow ? 16 : 10;
       for (let iter = 0; iter < maxIter; iter++) {
         let moved = false;
 
         // 1) Keep every label clear of the fixed Frontier Core label
         if (coreBox) {
+          const coreHalfW = (coreBox.r - coreBox.l) / 2;
+          const coreHalfH = (coreBox.b - coreBox.t) / 2;
           for (const it of visibleItems) {
-            const minDx = it.w / 2 + (coreBox.r - coreBox.l) / 2 + gapX;
-            const minDy = it.h / 2 + (coreBox.b - coreBox.t) / 2 + gapY;
-            const dx = it.cx - coreBox.cx;
-            const dy = it.cy - coreBox.cy;
-            const ox = minDx - Math.abs(dx);
-            const oy = minDy - Math.abs(dy);
-            if (ox > 0 && oy > 0) {
+            const minDx = it.w / 2 + coreHalfW + gapX;
+            const minDy = it.h / 2 + coreHalfH + gapY;
+            const dirY = it.anchorY >= coreBox.cy ? 1 : -1;
+            const push = pushVector(it.cx - coreBox.cx, it.cy - coreBox.cy, minDx, minDy, dirY);
+            if (push) {
               moved = true;
-              if (oy <= ox * 1.15) {
-                const dir = dy === 0 ? (it.anchorY >= coreBox.cy ? 1 : -1) : Math.sign(dy);
-                it.cy += dir * (oy + 0.5);
-              } else {
-                const dir = dx === 0 ? (it.anchorX >= coreBox.cx ? 1 : -1) : Math.sign(dx);
-                it.cx += dir * (ox + 0.5);
-              }
+              it.cx += push[0];
+              it.cy += push[1];
               clampItem(it);
             }
           }
         }
 
-        // 2) Separate every overlapping pair of model labels
+        // 2) Separate every overlapping pair of model labels smoothly
         for (let i = 0; i < visibleItems.length; i++) {
           const a = visibleItems[i];
           for (let j = i + 1; j < visibleItems.length; j++) {
             const b = visibleItems[j];
             const minDx = (a.w + b.w) / 2 + gapX;
             const minDy = (a.h + b.h) / 2 + gapY;
-            const dx = b.cx - a.cx;
-            const dy = b.cy - a.cy;
-            const ox = minDx - Math.abs(dx);
-            const oy = minDy - Math.abs(dy);
-            if (ox > 0 && oy > 0) {
+            const dirY = b.anchorY === a.anchorY ? 1 : b.anchorY > a.anchorY ? 1 : -1;
+            const push = pushVector(b.cx - a.cx, b.cy - a.cy, minDx, minDy, dirY);
+            if (push) {
               moved = true;
               const weightA = a.m.isSelected && !b.m.isSelected ? 0.25 : 0.5;
               const weightB = 1 - weightA;
-              if (oy <= ox * 1.15) {
-                const dir =
-                  dy === 0 ? (b.anchorY >= a.anchorY ? 1 : -1) : Math.sign(dy);
-                const push = oy + 0.5;
-                a.cy -= dir * push * weightA;
-                b.cy += dir * push * weightB;
-              } else {
-                const dir =
-                  dx === 0 ? (b.anchorX >= a.anchorX ? 1 : -1) : Math.sign(dx);
-                const push = ox + 0.5;
-                a.cx -= dir * push * weightA;
-                b.cx += dir * push * weightB;
-              }
+              a.cx -= push[0] * weightA;
+              a.cy -= push[1] * weightA;
+              b.cx += push[0] * weightB;
+              b.cy += push[1] * weightB;
               clampItem(a);
               clampItem(b);
             }
@@ -1960,6 +1959,13 @@ export function createScene(
       }
 
       for (const it of resolved) {
+        if (it.onScreen) {
+          it.entry.offX = it.cx - it.anchorX;
+          it.entry.offY = it.cy - it.anchorY;
+          it.entry.hasPos = true;
+        } else {
+          it.entry.hasPos = false;
+        }
         const finalTop = it.cy - it.h / 2;
         const clear =
           it.onScreen &&
@@ -1979,6 +1985,7 @@ export function createScene(
       for (const [lab, entry] of helixModelEls) {
         if (!seenLabs.has(lab)) {
           entry.release = null;
+          entry.hasPos = false;
           setLayerStyle(entry.el, entry.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
           entry.el.style.pointerEvents = 'none';
         }

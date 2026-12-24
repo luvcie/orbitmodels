@@ -874,6 +874,73 @@ check(
 
 await s22Page.screenshot({ path: `${SHOTS}/16-mobile-helix.png` });
 
+// Measure frame-to-frame label stability over ~2.2s while Keplerian planets orbit around FRONTIER
+const stability = await s22Page.evaluate(
+  () =>
+    new Promise((resolve) => {
+      const prev = new Map();
+      let maxJump = 0;
+      let maxJumpLab = '';
+      let frames = 0;
+      let overlapFrames = 0;
+      const start = performance.now();
+      const sample = () => {
+        const els = [...document.querySelectorAll('.label-helix-model')];
+        const boxes = [];
+        for (const el of els) {
+          const op = parseFloat(el.style.opacity || '0');
+          if (op <= 0.5) continue;
+          const b = el.getBoundingClientRect();
+          const cx = (b.left + b.right) / 2;
+          const cy = (b.top + b.bottom) / 2;
+          const lab = el.dataset.lab || '';
+          const last = prev.get(lab);
+          if (last) {
+            const d = Math.hypot(cx - last.cx, cy - last.cy);
+            if (d > maxJump) {
+              maxJump = d;
+              maxJumpLab = lab;
+            }
+          }
+          prev.set(lab, { cx, cy });
+          boxes.push({ left: b.left, right: b.right, top: b.top, bottom: b.bottom });
+        }
+        const coreEl = document.querySelector('.label-helix-core');
+        if (coreEl && parseFloat(coreEl.style.opacity || '0') > 0.5) {
+          const cb = coreEl.getBoundingClientRect();
+          boxes.push({ left: cb.left, right: cb.right, top: cb.top, bottom: cb.bottom });
+        }
+        let hasOverlap = false;
+        for (let i = 0; i < boxes.length && !hasOverlap; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            if (
+              boxes[i].left < boxes[j].right - 1 &&
+              boxes[i].right > boxes[j].left + 1 &&
+              boxes[i].top < boxes[j].bottom - 1 &&
+              boxes[i].bottom > boxes[j].top + 1
+            ) {
+              hasOverlap = true;
+              break;
+            }
+          }
+        }
+        if (hasOverlap) overlapFrames++;
+        frames++;
+        if (performance.now() - start >= 2200 && frames >= 24) {
+          resolve({ frames, maxJump, maxJumpLab, overlapFrames });
+          return;
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    }),
+);
+check(
+  'mobile 3D Helix labels glide smoothly with zero teleport jumps or overlaps over 2.2s orbit',
+  stability.frames >= 24 && stability.maxJump < 22 && stability.overlapFrames === 0,
+  `frames=${stability.frames} maxJump=${fmt(stability.maxJump, 1)}px (${stability.maxJumpLab}) overlapFrames=${stability.overlapFrames}`,
+);
+
 // Tap Details reopen button -> card opens cleanly inside viewport -> screenshot -> close -> collapses
 await s22Page.tap('#helix-card-reopen');
 await s22Page.waitForTimeout(300);
