@@ -3,9 +3,10 @@
 An interactive 3D space visualization of the AI model race, faithfully built
 around the three-cycle meme diagram:
 
-- **Inner Rotation ring (24s orbit):** GPT (OpenAI) and Claude orbit together
-  across the four Rotation stations, with the red "You are here" map pin
-  anchored between GPT's launch and its compute limits.
+- **Inner GPT/Claude ring (24s orbit):** GPT (OpenAI) and Claude orbit a
+  luminous golden solar core across the four inner stations, with the draggable
+  red "You are here" map pin docked at the bottom-right so you can mark where
+  we currently are in the cycle.
 - **Middle Revolution ring (44s orbit):** Gemini orbits clockwise across all
   four Google/Gemini stages, blazing bright on launch and dimming as it gets
   ignored.

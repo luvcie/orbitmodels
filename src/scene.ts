@@ -466,22 +466,69 @@ export function createScene(
   const meteor = new THREE.Line(meteorGeo, meteorMat);
   scene.add(meteor);
 
-  // ---- Subtle gravitational core behind "Rotation"
+  // ---- Pure glowing 3D solar core at the center of the inner GPT/Claude orbit
   const coreGroup = new THREE.Group();
-  coreGroup.position.set(HUB_X, 0.2, HUB_Z);
+  coreGroup.position.set(HUB_X, 1.2, HUB_Z);
   scene.add(coreGroup);
 
   const coreGlow = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: glowTexture('rgba(248, 198, 128, 0.44)', 'rgba(220, 145, 72, 0.16)', 256),
+      map: glowTexture('rgba(255, 232, 178, 0.88)', 'rgba(232, 146, 62, 0.34)', 256),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.36,
+      opacity: 0.86,
     }),
   );
   coreGlow.scale.setScalar(28);
+  coreGlow.renderOrder = 1;
   coreGroup.add(coreGlow);
+
+  // Subtle concentric astrolabe corona ring gently rotating in the orbital plane
+  const coreCoronaRing = new THREE.Mesh(
+    new THREE.RingGeometry(8.2, 8.55, 72),
+    new THREE.MeshBasicMaterial({
+      color: '#f6c880',
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  coreCoronaRing.rotation.x = -Math.PI / 2;
+  coreGroup.add(coreCoronaRing);
+
+  // Luminous photosphere orb with warm limb-brightened plasma shimmer (GPU shader)
+  const sunMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      void main() {
+        float ndv = clamp(abs(vNormal.z), 0.0, 1.0);
+        float gran = 0.5 + 0.5 * sin(vPos.x * 1.9 + uTime * 0.7) * cos(vPos.y * 2.1 - uTime * 0.5) * sin(vPos.z * 1.7 + uTime * 0.4);
+        vec3 rim = vec3(0.86, 0.48, 0.20);
+        vec3 mid = vec3(0.98, 0.78, 0.44);
+        vec3 hot = vec3(1.00, 0.98, 0.92);
+        vec3 col = mix(rim, mid, smoothstep(0.0, 0.65, ndv));
+        col = mix(col, hot, smoothstep(0.55, 0.98, ndv));
+        col += vec3(0.06, 0.035, 0.01) * gran;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const sunOrb = new THREE.Mesh(new THREE.SphereGeometry(4.2, 24, 18), sunMat);
+  coreGroup.add(sunOrb);
 
   // ---- Orbital rings: ALL 11 curved tubes + 11 arrowheads merged into 1 draw call,
   // and all 3 faint continuous guide rings merged into 1 LineSegments draw call.
@@ -1189,16 +1236,7 @@ export function createScene(
     });
   };
 
-  // "Rotation" in the center of the inner ring
-  addWorldLabel({
-    id: 'plate-rotation',
-    className: 'label label-plate is-rotation',
-    html: 'Rotation',
-    world: () => ({ x: HUB_X, y: 0.6, z: HUB_Z }),
-    isPlate: true,
-  });
-
-  // "Revolution" along the upper-left arc of the middle ring (exact meme placement!)
+  // "Revolution" along the upper-left arc (DeepSeek shaking up the scene)
   addWorldLabel({
     id: 'plate-revolution',
     className: 'label label-plate is-revolution',
@@ -1454,10 +1492,14 @@ export function createScene(
       meteorMat.opacity = 0;
     }
 
-    // ---- Rotation core subtle breathing
-    const corePulse = 0.5 + 0.5 * Math.sin(time * 0.9);
-    coreGlow.material.opacity = 0.32 + corePulse * 0.08;
-    coreGlow.scale.setScalar(26 + corePulse * 2.5);
+    // ---- Solar core subtle breathing & rotation
+    const corePulse = 0.5 + 0.5 * Math.sin(time * 1.1);
+    sunMat.uniforms.uTime.value = time;
+    sunOrb.rotation.y = time * 0.14;
+    coreGlow.material.opacity = 0.78 + corePulse * 0.12;
+    coreGlow.scale.setScalar(27 + corePulse * 3.0);
+    coreCoronaRing.rotation.z = time * 0.12;
+    coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
 
     // ---- DeepSeek live comet + multi-stream plasma tail
     const dsPos = outerPosition(time);
