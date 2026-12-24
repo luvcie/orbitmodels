@@ -692,6 +692,7 @@ export function createScene(
     selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
     soloLab: null,
     lens: 'intelligence',
+    view: 'present',
   };
 
   const landmarkSprites: Array<{ stationIndex: number; sprite: THREE.Sprite; baseScale: number; kind: string }> = [];
@@ -1414,6 +1415,15 @@ export function createScene(
   let lastCoreScoreText = '';
   let helixCoreHovered = false;
 
+  // 3D-anchored year labels along the ascending spine (Full Helix view only)
+  const helixYearEls = helixLayer.yearAnchors().map((anchor) => {
+    const el = document.createElement('div');
+    el.className = 'label-helix-year';
+    el.textContent = anchor.label;
+    labelLayer.appendChild(el);
+    return { anchor, el };
+  });
+
   // ---------------------------------------------------------------------------
   // Stage & Resize
   // ---------------------------------------------------------------------------
@@ -1613,7 +1623,7 @@ export function createScene(
     // ---- Solar core subtle breathing, growth with Frontier Index, and starfield flight
     const isHelix = motion.mode === 'helix';
     cycleGroup.visible = !isHelix;
-    const coreTarget = isHelix ? helixLayer.corePosition() : { x: HUB_X, y: 1.2, z: HUB_Z };
+    const coreTarget = isHelix ? helixLayer.corePosition(helixState) : { x: HUB_X, y: 1.2, z: HUB_Z };
     const coreLerp = motion.reduced ? 1 : 1 - Math.exp(-dt * 11);
     coreGroup.position.x += (coreTarget.x - coreGroup.position.x) * coreLerp;
     coreGroup.position.y += (coreTarget.y - coreGroup.position.y) * coreLerp;
@@ -1625,15 +1635,15 @@ export function createScene(
     starMid.points.position.y += (starTargetMidY - starMid.points.position.y) * starLerp;
     starFar.points.position.y += (starTargetFarY - starFar.points.position.y) * starLerp;
 
-    const frontierFrac = isHelix ? clampN((frontierIndexAt(helixState.t) - 16) / 48.8, 0, 1) : 0.45;
-    const targetSunScale = isHelix ? 0.62 + frontierFrac * 0.76 : 1.0;
+    const frontierFrac = isHelix ? clampN((frontierIndexAt(helixState.t) - 1) / 63.8, 0, 1) : 0.45;
+    const targetSunScale = isHelix ? 0.52 + frontierFrac * 0.86 : 1.0;
     sunOrb.scale.setScalar(sunOrb.scale.x + (targetSunScale - sunOrb.scale.x) * coreLerp);
 
     const corePulse = 0.5 + 0.5 * Math.sin(time * 1.1);
     sunMat.uniforms.uTime.value = time;
     sunOrb.rotation.y = time * 0.14;
     coreGlow.material.opacity = (isHelix ? 0.62 + frontierFrac * 0.34 : 0.78) + corePulse * 0.08;
-    coreGlow.scale.setScalar((isHelix ? 18 + frontierFrac * 26 : 27) + corePulse * 3.0);
+    coreGlow.scale.setScalar((isHelix ? 15 + frontierFrac * 28 : 27) + corePulse * 3.0);
     coreCoronaRing.visible = !isHelix;
     coreCoronaRing.rotation.z = time * 0.12;
     coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
@@ -1654,12 +1664,19 @@ export function createScene(
     if (isHelix) {
       const activeModels = helixLayer.activeModels(helixState);
       const seenLabs = new Set<LabId>();
-      const dockCutoffY = height - (narrow ? 150 : 164);
+      const dockEl = document.getElementById('helix-dock');
+      const dockCollapsed = dockEl?.classList.contains('is-collapsed') ?? false;
+      const dockTop = !dockCollapsed && dockEl ? dockEl.getBoundingClientRect().top : 0;
+      const dockCutoffY = dockCollapsed
+        ? height - 52
+        : dockTop > 200
+          ? dockTop - 8
+          : height - (narrow ? 158 : 182);
 
       // Update Frontier Core 3D-anchored label right under the golden solar orb
       let peakIdx = frontierIndexAt(helixState.t);
       if (activeModels.length) {
-        peakIdx = Math.max(...activeModels.map((m) => m.release.index));
+        peakIdx = Math.max(peakIdx, ...activeModels.map((m) => m.release.index));
       }
       const coreScoreText = `IDX ${peakIdx.toFixed(1)}`;
       if (coreScoreText !== lastCoreScoreText) {
@@ -1676,6 +1693,23 @@ export function createScene(
         `translate3d(${coreProj.sx.toFixed(1)}px, ${coreY.toFixed(1)}px, 0) translate(-50%, 0) scale(${coreScale.toFixed(3)})`,
         coreClear ? '0.92' : '0',
       );
+
+      // Year anchor labels in Full Helix view only
+      const isFullHelix = helixState.view === 'full';
+      for (const yr of helixYearEls) {
+        if (!isFullHelix) {
+          setLayerStyle(yr.el, yr.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
+          continue;
+        }
+        const yp = project3D(yr.anchor.pos, pose.homeDist);
+        const yClear = yp.onScreen && yp.sy > 52 && yp.sy < dockCutoffY && yp.sx > 24 && yp.sx < width - 24;
+        const unlocked = yr.anchor.t <= helixState.t + 0.02;
+        setLayerStyle(
+          yr.el,
+          `translate3d(${yp.sx.toFixed(1)}px, ${yp.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${clampN(yp.scale, 0.72, 1.2).toFixed(3)})`,
+          yClear ? (unlocked ? '0.78' : '0.26') : '0',
+        );
+      }
 
       // Track placed label boxes so tilted 3D views never stack labels on top of each other
       const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
@@ -1743,7 +1777,7 @@ export function createScene(
         const clear =
           proj.onScreen &&
           finalY > 48 &&
-          finalY + hEst < dockCutoffY + 12 &&
+          finalY + hEst <= dockCutoffY &&
           proj.sx > 24 &&
           proj.sx < width - 24;
         if (clear) {

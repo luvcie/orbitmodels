@@ -1,6 +1,7 @@
-// Curated, source-cited chronology of frontier AI model releases (Mar 2023 to Dec 2026).
-// Every source URL is a verified permanent permalink (arXiv paper, exact announcement slug,
-// Hugging Face model repo, Epoch AI dataset, or Artificial Analysis model page).
+// Curated, source-cited chronology of frontier AI milestones (2012 to Dec 2026),
+// harmonized onto the Artificial Analysis Intelligence Index v5.1 scale.
+// Every source URL is a verified permanent permalink (NeurIPS/Nature/arXiv paper,
+// exact announcement slug, Hugging Face repo, Epoch AI dataset, or AA model page).
 
 export type LabId =
   | 'openai'
@@ -13,14 +14,26 @@ export type LabId =
   | 'glm'
   | 'mistral';
 
-export interface LabMeta {
-  id: LabId;
+export type ReleaseOrgId = LabId | 'foundations';
+
+export interface OrgMeta {
+  id: ReleaseOrgId;
   name: string;
   org: string;
   color: string;
+}
+
+export interface LabMeta extends OrgMeta {
+  id: LabId;
   icon: 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'grok' | 'kimi' | 'glm' | 'mistral';
   /** Evenly spaced angular lane around the golden frontier core (radians). */
   laneAngle: number;
+  /** Smooth corkscrew orbital radius in Full Helix view (world units). */
+  helixRadius: number;
+  /** Helical turns over the 2012..2026 span in Full Helix view. */
+  helixTurns: number;
+  /** Starting helical phase angle (radians) in Full Helix view. */
+  helixPhase: number;
   core6: boolean;
 }
 
@@ -33,31 +46,38 @@ export interface ReleaseEntry {
   id: string;
   /** ISO date string YYYY-MM-DD (used for exact chronological placement). */
   date: string;
-  lab: LabId;
+  lab: ReleaseOrgId;
   model: string;
-  /** Short label shown in 3D space for major frontier signposts. */
+  /** Short label shown in 3D space when model name is long. */
   shortLabel?: string;
-  /** True for key frontier-defining jumps labeled directly on the 3D spine. */
+  /** True for key frontier-defining jumps. */
   landmark?: boolean;
   /**
    * Comparable frontier capability score aligned to Artificial Analysis
-   * Intelligence Index v5.1 (older 2023..2025 models are cross-walked estimates
-   * and explicitly tagged via indexBasis).
+   * Intelligence Index v5.1 (older 2012..early-2026 entries are harmonized
+   * cross-walked estimates and explicitly tagged via indexBasis).
    */
   index: number;
-  indexBasis: 'AA v5.1' | 'AA v4/v5' | 'Normalized est.';
+  indexBasis: 'AA v5.1' | 'Normalized est.';
   openWeights: boolean;
   params: string;
   compute: string;
   pricePerM: string;
-  /** 3:1 input:output blended USD per 1M tokens (API or hosted inference). */
-  blendedPricePerM: number;
+  /** 3:1 input:output blended USD per 1M tokens, or null for academic papers. */
+  blendedPricePerM: number | null;
   summary: string;
   sources: readonly SourceLink[];
 }
 
 const TAU = Math.PI * 2;
 const lane = (slot: number) => (slot / 9) * TAU + 0.35;
+
+export const FOUNDATIONS_META: OrgMeta = {
+  id: 'foundations',
+  name: 'Foundations',
+  org: 'Academic Genesis',
+  color: '#f2b35f',
+};
 
 export const LABS: Record<LabId, LabMeta> = {
   openai: {
@@ -67,6 +87,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#f2ead8',
     icon: 'openai',
     laneAngle: lane(0),
+    helixRadius: 26,
+    helixTurns: 3.4,
+    helixPhase: 0.2,
     core6: true,
   },
   deepseek: {
@@ -76,6 +99,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#6ca6ff',
     icon: 'deepseek',
     laneAngle: lane(1),
+    helixRadius: 54,
+    helixTurns: 2.1,
+    helixPhase: 1.1,
     core6: true,
   },
   anthropic: {
@@ -85,6 +111,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#e88b5e',
     icon: 'claude',
     laneAngle: lane(2),
+    helixRadius: 30,
+    helixTurns: 3.25,
+    helixPhase: 2.35,
     core6: true,
   },
   // unslop-ignore: Qwen brand violet kept strictly inside its helix and emblem
@@ -95,6 +124,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#9d8eff',
     icon: 'qwen',
     laneAngle: lane(3),
+    helixRadius: 49,
+    helixTurns: 2.3,
+    helixPhase: 3.45,
     core6: true,
   },
   google: {
@@ -104,6 +136,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#f4b350',
     icon: 'gemini',
     laneAngle: lane(4),
+    helixRadius: 39,
+    helixTurns: 2.65,
+    helixPhase: 4.15,
     core6: true,
   },
   kimi: {
@@ -113,6 +148,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#46d3be',
     icon: 'kimi',
     laneAngle: lane(5),
+    helixRadius: 47,
+    helixTurns: 2.2,
+    helixPhase: 0.72,
     core6: false,
   },
   xai: {
@@ -122,6 +160,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#cfd7e6',
     icon: 'grok',
     laneAngle: lane(6),
+    helixRadius: 45,
+    helixTurns: 2.45,
+    helixPhase: 5.1,
     core6: true,
   },
   glm: {
@@ -131,6 +172,9 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#e7c454',
     icon: 'glm',
     laneAngle: lane(7),
+    helixRadius: 51,
+    helixTurns: 2.15,
+    helixPhase: 2.85,
     core6: false,
   },
   mistral: {
@@ -140,9 +184,20 @@ export const LABS: Record<LabId, LabMeta> = {
     color: '#ff6f4c',
     icon: 'mistral',
     laneAngle: lane(8),
+    helixRadius: 43,
+    helixTurns: 2.38,
+    helixPhase: 4.75,
     core6: false,
   },
 };
+
+export function orgMeta(id: ReleaseOrgId): OrgMeta {
+  return id === 'foundations' ? FOUNDATIONS_META : LABS[id];
+}
+
+export function isCommercialLab(id: ReleaseOrgId): id is LabId {
+  return id !== 'foundations';
+}
 
 export const LAB_ORDER: readonly LabId[] = [
   'openai',
@@ -158,13 +213,172 @@ export const LAB_ORDER: readonly LabId[] = [
 
 export const RELEASES: readonly ReleaseEntry[] = [
   {
+    id: 'alexnet',
+    date: '2012-09-30',
+    lab: 'foundations',
+    model: 'AlexNet',
+    shortLabel: 'AlexNet',
+    landmark: true,
+    index: 1,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '60M CNN (2x GTX 580)',
+    compute: '~4.7e17 FLOP (Epoch)',
+    pricePerM: 'Academic Paper',
+    blendedPricePerM: null,
+    summary: 'Deep convolutional network trained on two GTX 580 GPUs that won ImageNet by a landslide and ignited modern GPU deep learning.',
+    sources: [
+      {
+        label: 'NeurIPS 2012 Paper',
+        url: 'https://papers.nips.cc/paper_files/paper/2012/hash/c399862d3b9d6b76c8436e924a68c45b-Abstract.html',
+      },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'deep-learning-nature',
+    date: '2015-05-27',
+    lab: 'foundations',
+    model: 'Deep Learning (Nature)',
+    shortLabel: 'Deep Learning',
+    index: 2,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: 'LeCun, Bengio, Hinton',
+    compute: 'Foundational Synthesis',
+    pricePerM: 'Nature Review',
+    blendedPricePerM: null,
+    summary: 'Landmark Nature review synthesizing representation learning, backpropagation, convolutional nets, and sequence modeling.',
+    sources: [
+      { label: 'Nature 2015 Paper', url: 'https://www.nature.com/articles/nature14539' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'transformer',
+    date: '2017-06-12',
+    lab: 'google',
+    model: 'Transformer',
+    shortLabel: 'Transformer',
+    landmark: true,
+    index: 4,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '65M-213M Attention',
+    compute: '8x P100 (3.5 days)',
+    pricePerM: 'Academic Paper',
+    blendedPricePerM: null,
+    summary: 'Attention Is All You Need (Vaswani et al., Google Brain): replaced recurrence with self-attention, enabling modern LLM scaling.',
+    sources: [
+      { label: 'arXiv:1706.03762', url: 'https://arxiv.org/abs/1706.03762' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'gpt-1',
+    date: '2018-06-11',
+    lab: 'openai',
+    model: 'GPT-1',
+    shortLabel: 'GPT-1',
+    index: 5,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '117M Transformer',
+    compute: '~1e19 FLOP (Epoch)',
+    pricePerM: 'Research Release',
+    blendedPricePerM: null,
+    summary: 'Demonstrated generative pre-training of a decoder-only Transformer on unlabeled text followed by discriminative fine-tuning.',
+    sources: [
+      {
+        label: 'OpenAI Paper PDF',
+        url: 'https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf',
+      },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'gpt-2',
+    date: '2019-02-14',
+    lab: 'openai',
+    model: 'GPT-2',
+    shortLabel: 'GPT-2',
+    index: 6,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '1.5B Transformer',
+    compute: '~1.5e21 FLOP (Epoch)',
+    pricePerM: 'Open Weights',
+    blendedPricePerM: null,
+    summary: 'Scaled decoder-only pretraining to 1.5B parameters, showing coherent multi-paragraph generation and zero-shot task transfer.',
+    sources: [
+      { label: 'OpenAI Post', url: 'https://openai.com/index/better-language-models/' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'scaling-laws',
+    date: '2020-01-23',
+    lab: 'openai',
+    model: 'Neural Scaling Laws',
+    shortLabel: 'Scaling Laws',
+    index: 7,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: 'Kaplan et al.',
+    compute: 'Power-law Scaling',
+    pricePerM: 'Research Paper',
+    blendedPricePerM: null,
+    summary: 'Demonstrated smooth power-law drops in loss across orders of magnitude in compute, dataset size, and parameters.',
+    sources: [{ label: 'arXiv:2001.08361', url: 'https://arxiv.org/abs/2001.08361' }],
+  },
+  {
+    id: 'gpt-3',
+    date: '2020-05-28',
+    lab: 'openai',
+    model: 'GPT-3',
+    shortLabel: 'GPT-3',
+    landmark: true,
+    index: 9,
+    indexBasis: 'Normalized est.',
+    openWeights: false,
+    params: '175B Dense',
+    compute: '~3.14e23 FLOP (Epoch)',
+    pricePerM: '$20 / $20 (Davinci)',
+    blendedPricePerM: 20.0,
+    summary: '175B-parameter autoregressive model that unlocked in-context few-shot prompting without task-specific gradient updates.',
+    sources: [
+      { label: 'arXiv:2005.14165', url: 'https://arxiv.org/abs/2005.14165' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'chatgpt-3-5',
+    date: '2022-11-30',
+    lab: 'openai',
+    model: 'ChatGPT (GPT-3.5)',
+    shortLabel: 'ChatGPT',
+    landmark: true,
+    index: 11,
+    indexBasis: 'Normalized est.',
+    openWeights: false,
+    params: 'RLHF Transformer',
+    compute: '~2e24 FLOP est.',
+    pricePerM: '$1.50 / $2.00',
+    blendedPricePerM: 1.63,
+    summary: 'Conversational RLHF alignment breakthrough that brought general-purpose language models into global mainstream use.',
+    sources: [
+      { label: 'OpenAI Post', url: 'https://openai.com/index/chatgpt/' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
     id: 'gpt-4',
     date: '2023-03-14',
     lab: 'openai',
     model: 'GPT-4',
     shortLabel: 'GPT-4',
     landmark: true,
-    index: 16,
+    index: 14,
     indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'MoE (~1.8T est.)',
@@ -182,7 +396,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2023-12-06',
     lab: 'google',
     model: 'Gemini 1.0 Ultra',
-    index: 18,
+    index: 15,
     indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Undisclosed',
@@ -200,7 +414,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2024-03-04',
     lab: 'anthropic',
     model: 'Claude 3 Opus',
-    index: 20,
+    index: 17,
     indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Undisclosed',
@@ -220,7 +434,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     model: 'Claude 3.5 Sonnet',
     shortLabel: 'Claude 3.5',
     landmark: true,
-    index: 25,
+    index: 20,
     indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Undisclosed',
@@ -240,7 +454,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     model: 'OpenAI o1-preview',
     shortLabel: 'o1',
     landmark: true,
-    index: 32,
+    index: 25,
     indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Reasoning RL',
@@ -258,8 +472,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2024-12-26',
     lab: 'deepseek',
     model: 'DeepSeek-V3',
-    index: 34,
-    indexBasis: 'AA v4/v5',
+    index: 26,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '671B / 37B active MoE',
     compute: '2.788M H800 hrs (FP8)',
@@ -278,8 +492,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     model: 'DeepSeek-R1',
     shortLabel: 'DeepSeek-R1',
     landmark: true,
-    index: 39,
-    indexBasis: 'AA v4/v5',
+    index: 30,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '671B / 37B active MoE',
     compute: 'GRPO RL on V3 base',
@@ -299,8 +513,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     model: 'Gemini 2.5 Pro',
     shortLabel: 'Gemini 2.5',
     landmark: true,
-    index: 44,
-    indexBasis: 'AA v4/v5',
+    index: 33,
+    indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Thinking MoE',
     compute: 'TPU v5p cluster',
@@ -308,7 +522,10 @@ export const RELEASES: readonly ReleaseEntry[] = [
     blendedPricePerM: 3.44,
     summary: 'Combined native thinking with a 1M context window, propelling Google back to the top of coding and reasoning charts.',
     sources: [
-      { label: 'Google DeepMind Post', url: 'https://blog.google/technology/google-deepmind/gemini-model-thinking-updates-march-2025/' },
+      {
+        label: 'Google DeepMind Post',
+        url: 'https://blog.google/technology/google-deepmind/gemini-model-thinking-updates-march-2025/',
+      },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-2-5-pro' },
     ],
   },
@@ -318,8 +535,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     lab: 'qwen',
     model: 'Qwen3-235B-A22B',
     shortLabel: 'Qwen3-235B',
-    index: 43,
-    indexBasis: 'AA v4/v5',
+    index: 31,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '235B / 22B active MoE',
     compute: '36T pretraining tokens',
@@ -336,8 +553,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2025-05-22',
     lab: 'anthropic',
     model: 'Claude Opus 4',
-    index: 46,
-    indexBasis: 'AA v4/v5',
+    index: 35,
+    indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Hybrid Reasoning Frontier',
     compute: '10^25+ FLOP era',
@@ -354,8 +571,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2025-07-09',
     lab: 'xai',
     model: 'Grok 4',
-    index: 47,
-    indexBasis: 'AA v4/v5',
+    index: 36,
+    indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Closed Frontier RL',
     compute: 'Colossus 200k GPU era',
@@ -372,8 +589,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2025-07-11',
     lab: 'kimi',
     model: 'Kimi K2',
-    index: 46,
-    indexBasis: 'AA v4/v5',
+    index: 34,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '1.04T / 32B active MoE',
     compute: '15.5T tokens (MuonClip)',
@@ -392,8 +609,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     model: 'GPT-5',
     shortLabel: 'GPT-5',
     landmark: true,
-    index: 50,
-    indexBasis: 'AA v4/v5',
+    index: 40,
+    indexBasis: 'Normalized est.',
     openWeights: false,
     params: 'Unified Router Frontier',
     compute: 'Next-gen RL + pretrain',
@@ -410,8 +627,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2026-02-11',
     lab: 'glm',
     model: 'GLM-5',
-    index: 50,
-    indexBasis: 'AA v4/v5',
+    index: 36,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '744B / 40B active MoE',
     compute: '28.5T tokens',
@@ -429,8 +646,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     lab: 'qwen',
     model: 'Qwen3.5-397B-A17B',
     shortLabel: 'Qwen3.5-397B',
-    index: 51,
-    indexBasis: 'AA v4/v5',
+    index: 37,
+    indexBasis: 'Normalized est.',
     openWeights: true,
     params: '397B / 17B active MoE',
     compute: 'Gated DeltaNet + MoE',
@@ -443,59 +660,76 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
-    id: 'deepseek-v4',
-    date: '2026-04-24',
-    lab: 'deepseek',
-    model: 'DeepSeek-V4 Pro',
-    index: 54,
-    indexBasis: 'AA v5.1',
-    openWeights: true,
-    params: 'Open 1M-ctx MoE',
-    compute: 'High-efficiency MoE',
-    pricePerM: 'Open (MIT)',
-    blendedPricePerM: 0.70,
-    summary: 'Pushed open-weight coding and science (~90.1% GPQA Diamond, ~80.6% SWE-bench Verified) with 1M context.',
-    sources: [
-      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/deepseek-v4-pro' },
-    ],
-  },
-  {
-    id: 'kimi-k3',
-    date: '2026-07-15',
-    lab: 'kimi',
-    model: 'Kimi K3',
-    shortLabel: 'Kimi K3',
-    landmark: true,
-    index: 57,
-    indexBasis: 'AA v5.1',
-    openWeights: true,
-    params: '2.8T / 104B active MoE',
-    compute: '3T-class MoE (1M ctx)',
-    pricePerM: 'Open Weights',
-    blendedPricePerM: 1.08,
-    summary: 'First open 3T-class model family; narrowed the gap between open weights and closed frontier to a few points.',
-    sources: [
-      { label: 'Hugging Face', url: 'https://huggingface.co/moonshotai/Kimi-K3' },
-      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/kimi-k3' },
-    ],
-  },
-  {
     id: 'grok-4-6',
     date: '2026-08-12',
     lab: 'xai',
     model: 'Grok 4.6',
-    index: 60,
+    index: 44,
     indexBasis: 'AA v5.1',
     openWeights: false,
     params: 'Closed Frontier (500K)',
     compute: 'Next-gen RL cluster',
     pricePerM: '$2 / $6',
     blendedPricePerM: 3.0,
-    summary: 'Vaulted xAI back into the global top tier on agentic coding and GDPval-AA knowledge work.',
+    summary: 'Scored 61 on the prior AA v4 suite and 44 after the tougher v5.1 rebasing; strong agentic coding and 500K context.',
     sources: [
       { label: 'xAI Post', url: 'https://x.ai/news/grok-4-6' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/grok-4-6' },
     ],
+  },
+  {
+    id: 'deepseek-v4-1-flash',
+    date: '2026-09-10',
+    lab: 'deepseek',
+    model: 'DeepSeek-V4.1 Flash',
+    shortLabel: 'DeepSeek-V4.1',
+    index: 38,
+    indexBasis: 'AA v5.1',
+    openWeights: true,
+    params: '552B / 8-16B active MoE',
+    compute: '1M ctx, MIT open weights',
+    pricePerM: '$0.30 / $1.20 (std)',
+    blendedPricePerM: 0.53,
+    summary: 'MIT-licensed multimodal MoE (updated Dec 14 snapshot) outperforming earlier V4 Pro with adjustable reasoning effort and ultra-low pricing.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/deepseek-v4-1-flash' },
+    ],
+  },
+  {
+    id: 'kimi-k3-1-pro',
+    date: '2026-10-15',
+    lab: 'kimi',
+    model: 'Kimi K3.1 Pro',
+    shortLabel: 'Kimi K3.1',
+    landmark: true,
+    index: 43,
+    indexBasis: 'AA v5.1',
+    openWeights: true,
+    params: '2.8T / 104B active MoE',
+    compute: '3T-class MoE (1M ctx)',
+    pricePerM: '$0.60 / $2.50',
+    blendedPricePerM: 1.08,
+    summary: 'Leading open-weight contender on AA v5.1 (43), pushing long-horizon agentic coding and tool execution.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/moonshotai/Kimi-K3.1-Pro' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/kimi-k3-1-pro' },
+    ],
+  },
+  {
+    id: 'qwen4-max',
+    date: '2026-11-16',
+    lab: 'qwen',
+    model: 'Qwen4-Max',
+    index: 43,
+    indexBasis: 'AA v5.1',
+    openWeights: false,
+    params: '2.4T / 71B active MoE',
+    compute: '1M ctx native multimodal',
+    pricePerM: '$1.50 / $4.50',
+    blendedPricePerM: 2.25,
+    summary: 'Alibaba Qwen 4 flagship scoring 43 on AA v5.1 with native vision/video understanding and default reasoning traces.',
+    sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen4-max' }],
   },
   {
     id: 'gemini-4-neon',
@@ -510,9 +744,22 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$3 / $15',
     blendedPricePerM: 6.0,
     summary: 'Following Gemini 4 Argon and Carbon, Neon broke Google out of its lull with top-tier reasoning and 1M+ multimodal context.',
-    sources: [
-      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-4-neon' },
-    ],
+    sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-4-neon' }],
+  },
+  {
+    id: 'glm-5-4',
+    date: '2026-11-24',
+    lab: 'glm',
+    model: 'GLM-5.4',
+    index: 42,
+    indexBasis: 'AA v5.1',
+    openWeights: true,
+    params: 'Loop Transformer MoE',
+    compute: 'Long-horizon RL stack',
+    pricePerM: '$0.50 / $1.80',
+    blendedPricePerM: 0.83,
+    summary: 'Z.ai loop-transformer architecture reaching 42 on AA v5.1 for extended multi-step reasoning and software agents.',
+    sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/glm-5-4' }],
   },
   {
     id: 'gpt-6-3-astra',
@@ -537,14 +784,14 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2026-12-17',
     lab: 'mistral',
     model: 'Mistral 5 Flash',
-    index: 40.4,
+    index: 37,
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '422.1B / 24.1B active',
     compute: 'Nemotron Coalition MoE',
     pricePerM: '$0.21 / $0.60',
     blendedPricePerM: 0.31,
-    summary: 'Open-weight 1M-context MoE hitting 77% internal monorepo pass@1 and 40.4 AA Index at ultra-low cost, rivaling DeepSeek Flash.',
+    summary: 'Top open-weight model outside China on AA v5.1 (37; 40.4 on v5.0), hitting 77% internal monorepo pass@1 at ultra-low cost.',
     sources: [
       { label: 'Mistral Announcement', url: 'https://mistral.ai/news/mistral-5' },
       { label: 'Hugging Face', url: 'https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview' },
@@ -573,28 +820,53 @@ export const RELEASES: readonly ReleaseEntry[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Chronological normalization & frontier envelope helpers (Mar 2023 .. Dec 2026)
+// Piecewise chronological normalization (2012..2023-03 -> [0, 0.28], 2023-03..2026-12 -> [0.28, 1])
 // ---------------------------------------------------------------------------
 
-export const TIMELINE_START_MS = Date.UTC(2023, 2, 1); // Mar 1, 2023
+export const TIMELINE_START_MS = Date.UTC(2012, 8, 1); // Sep 1, 2012
+export const TIMELINE_SPLIT_MS = Date.UTC(2023, 2, 1); // Mar 1, 2023
 export const TIMELINE_END_MS = Date.UTC(2026, 11, 25); // Dec 25, 2026
+export const TIMELINE_SPLIT_T = 0.28;
 
 export function dateToT(iso: string): number {
   const ms = Date.parse(`${iso}T00:00:00Z`);
-  return Math.max(0, Math.min(1, (ms - TIMELINE_START_MS) / (TIMELINE_END_MS - TIMELINE_START_MS)));
+  if (ms <= TIMELINE_START_MS) return 0;
+  if (ms >= TIMELINE_END_MS) return 1;
+  if (ms <= TIMELINE_SPLIT_MS) {
+    return ((ms - TIMELINE_START_MS) / (TIMELINE_SPLIT_MS - TIMELINE_START_MS)) * TIMELINE_SPLIT_T;
+  }
+  return (
+    TIMELINE_SPLIT_T +
+    ((ms - TIMELINE_SPLIT_MS) / (TIMELINE_END_MS - TIMELINE_SPLIT_MS)) * (1 - TIMELINE_SPLIT_T)
+  );
 }
 
+export function tToMs(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  if (u <= TIMELINE_SPLIT_T) {
+    return TIMELINE_START_MS + (u / TIMELINE_SPLIT_T) * (TIMELINE_SPLIT_MS - TIMELINE_START_MS);
+  }
+  return (
+    TIMELINE_SPLIT_MS +
+    ((u - TIMELINE_SPLIT_T) / (1 - TIMELINE_SPLIT_T)) * (TIMELINE_END_MS - TIMELINE_SPLIT_MS)
+  );
+}
+
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
+
 export function tToDateLabel(t: number): string {
-  const ms = TIMELINE_START_MS + Math.max(0, Math.min(1, t)) * (TIMELINE_END_MS - TIMELINE_START_MS);
-  const d = new Date(ms);
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  return `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  const d = new Date(tToMs(t));
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
+export function tToMonthYear(t: number): string {
+  const d = new Date(tToMs(t));
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 export function formatIsoDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  return `${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 export interface TimedRelease extends ReleaseEntry {
@@ -620,10 +892,10 @@ function buildEnvelope(items: readonly TimedRelease[], baselineScore: number): A
   return pts;
 }
 
-const FRONTIER_ENV = buildEnvelope(TIMED_RELEASES, 16);
+const FRONTIER_ENV = buildEnvelope(TIMED_RELEASES, 1);
 const OPEN_ENV = buildEnvelope(
   TIMED_RELEASES.filter((r) => r.openWeights),
-  9,
+  1,
 );
 
 function sampleEnvelope(pts: readonly [number, number][], t: number): number {
@@ -648,7 +920,7 @@ export function openIndexAt(t: number): number {
   return sampleEnvelope(OPEN_ENV, t);
 }
 
-// Smooth Gaussian-filtered frontier spine so the 3D golden trajectory sweeps fluidly
+// Smooth Gaussian-filtered frontier spine so the Full Helix golden trajectory sweeps fluidly
 // while staying strictly faithful to the underlying capability envelope.
 export function smoothFrontierAt(t: number): number {
   let sum = 0;
@@ -663,8 +935,6 @@ export function smoothFrontierAt(t: number): number {
   return sum / wSum;
 }
 
-// Per-lab best published capability score at time t (used to drive each lab's
-// radial distance from the golden core: gap = 0 hugs the core, larger gap orbits wider).
 const LAB_RELEASES: Record<LabId, readonly TimedRelease[]> = Object.fromEntries(
   LAB_ORDER.map((id) => [id, TIMED_RELEASES.filter((r) => r.lab === id)]),
 ) as unknown as Record<LabId, readonly TimedRelease[]>;
@@ -673,57 +943,36 @@ export function labFirstReleaseT(lab: LabId): number {
   return LAB_RELEASES[lab][0]?.t ?? 0;
 }
 
-export function labIndexAt(lab: LabId, t: number): number {
-  const list = LAB_RELEASES[lab];
-  if (!list.length) return 10;
-  if (t <= list[0].t) return Math.max(8, list[0].index - 14);
-  let best = list[0].index;
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    if (r.t <= t) {
-      best = Math.max(best, r.index);
-    } else {
-      // Gently ramp into an upcoming release in the ~3 weeks before launch for smooth tubes
-      const prev = list[i - 1];
-      const rampStart = Math.max(prev.t, r.t - 0.025);
-      if (t > rampStart) {
-        const k = (t - rampStart) / Math.max(0.001, r.t - rampStart);
-        const s = k * k * (3 - 2 * k);
-        best = best + Math.max(0, r.index - best) * s;
-      }
-      break;
-    }
-  }
-  return best;
-}
-
-/** Real capability gap to #1 SOTA frontier at time t (>= 0). */
-export function labGapToFrontierAt(lab: LabId, t: number): number {
-  return Math.max(0, frontierIndexAt(t) - labIndexAt(lab, t));
-}
-
-export function costPerIndex(r: { blendedPricePerM: number; index: number }): number {
+export function costPerIndex(r: { blendedPricePerM: number | null; index: number }): number | null {
+  if (r.blendedPricePerM === null) return null;
   return r.blendedPricePerM / Math.max(1, r.index);
 }
 
-export function formatBlendedPrice(p: number): string {
-  return `$${p.toFixed(2)}`;
+export function formatBlendedPrice(p: number | null): string {
+  return p === null ? 'N/A (Research)' : `$${p.toFixed(2)}`;
 }
 
-export function formatCostPerPt(v: number): string {
+export function formatCostPerPt(v: number | null): string {
+  if (v === null) return 'N/A';
   return v >= 0.1 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`;
 }
 
-// Monotonically falling lowest $/Intelligence pt envelope across all released models
+const PRICED_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
+  (r) => r.blendedPricePerM !== null,
+);
+
+export const FIRST_PRICED_T = PRICED_RELEASES[0]?.t ?? 0;
+
+// Monotonically falling lowest $/Intelligence pt envelope across all commercially priced models
 function buildMinCostEnvelope(items: readonly TimedRelease[]): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
   let best = Infinity;
   for (const r of items) {
     const c = costPerIndex(r);
+    if (c === null) continue;
     if (pts.length === 0) {
       best = c;
-      pts.push([0, best]);
-      if (r.t > 0) pts.push([r.t, best]);
+      pts.push([r.t, best]);
     } else if (c < best) {
       best = c;
       pts.push([r.t, best]);
@@ -733,28 +982,30 @@ function buildMinCostEnvelope(items: readonly TimedRelease[]): Array<[number, nu
   return pts;
 }
 
-// Cost per Intelligence point of the #1 Intelligence frontier leader over time
+// Cost per Intelligence point of the #1 priced frontier leader over time
 function buildFrontierLeaderCost(items: readonly TimedRelease[]): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
   let peak = -Infinity;
-  let leaderCost = costPerIndex(items[0]);
-  pts.push([0, leaderCost]);
+  let leaderCost = 2.5;
   for (const r of items) {
+    const c = costPerIndex(r);
+    if (c === null) continue;
     if (r.index > peak) {
       peak = r.index;
-      leaderCost = costPerIndex(r);
+      leaderCost = c;
       pts.push([r.t, leaderCost]);
     }
   }
-  if (pts[pts.length - 1][0] < 1) pts.push([1, leaderCost]);
+  if (pts.length && pts[pts.length - 1][0] < 1) pts.push([1, leaderCost]);
   return pts;
 }
 
-const MIN_COST_ENV = buildMinCostEnvelope(TIMED_RELEASES);
-const LEADER_COST_ENV = buildFrontierLeaderCost(TIMED_RELEASES);
+const MIN_COST_ENV = buildMinCostEnvelope(PRICED_RELEASES);
+const LEADER_COST_ENV = buildFrontierLeaderCost(PRICED_RELEASES);
 
 function sampleLogEnvelope(pts: readonly [number, number][], t: number): number {
-  const u = Math.max(0, Math.min(1, t));
+  if (!pts.length) return 1;
+  const u = Math.max(pts[0][0], Math.min(1, t));
   for (let i = 0; i < pts.length - 1; i++) {
     const [t0, y0] = pts[i];
     const [t1, y1] = pts[i + 1];
@@ -792,7 +1043,7 @@ export function labActiveReleaseAt(lab: LabId, t: number): TimedRelease | null {
   return latest;
 }
 
-/** All labs that existed on or before date `t`, paired with their flagship release at that moment. */
+/** All commercial labs that existed on or before date `t`, paired with their latest release at that moment. */
 export function activeReleasesAt(t: number): TimedRelease[] {
   const out: TimedRelease[] = [];
   for (const lab of LAB_ORDER) {
@@ -803,6 +1054,10 @@ export function activeReleasesAt(t: number): TimedRelease[] {
 }
 
 export const YEAR_TICKS: ReadonlyArray<{ label: string; t: number }> = [
+  { label: '2012', t: dateToT('2012-09-30') },
+  { label: '2017', t: dateToT('2017-01-01') },
+  { label: '2020', t: dateToT('2020-01-01') },
+  { label: '2022', t: dateToT('2022-01-01') },
   { label: '2023', t: dateToT('2023-03-14') },
   { label: '2024', t: dateToT('2024-01-01') },
   { label: '2025', t: dateToT('2025-01-01') },

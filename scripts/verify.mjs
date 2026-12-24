@@ -271,7 +271,7 @@ await page.click('#sound-toggle');
 await desktop.close();
 
 // ===========================================================================
-// 1c. Helix Research Mode (Present-Moment Orrery, 3D Tilted Wakes, 2023 Scrub, Cost Lens)
+// 1c. Helix Research Mode (Present Orrery, 3D Wakes, 2017/2012, Cost Lens, Collapse, Speed, Full Helix)
 // ===========================================================================
 group('Helix Research Mode');
 const helixCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
@@ -291,14 +291,17 @@ await hPage.waitForFunction(
 await hPage.waitForTimeout(450);
 const h1 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
+  const byModel = Object.fromEntries(active.map((m) => [m.release.model, m.release.index]));
   const cardText = document.getElementById('helix-card')?.textContent ?? '';
   return {
     mode: window.__orbit.mode,
+    view: window.__orbit.scene.helixState().view,
     elev: window.__orbit.motion.elevation,
     yaw: window.__orbit.motion.yaw,
     activeCount: active.length,
-    activeModels: active.map((m) => m.release.model),
+    byModel,
     model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+    subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
     hasCostPt: cardText.includes('$/Intelligence pt') && /\$\d+\.\d+\s*\/\s*pt/.test(cardText),
     hasBlended: cardText.includes('Blended $/1M'),
     sources: [...document.querySelectorAll('.helix-source')].map((a) => a.getAttribute('href') || ''),
@@ -308,19 +311,33 @@ const h1 = await hPage.evaluate(() => {
     ).length,
     coreLabel: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
     lensCount: document.querySelectorAll('[data-lens]').length,
-    camPresetCount: document.querySelectorAll('[data-cam]').length,
+    viewCount: document.querySelectorAll('[data-view]').length,
+    speedText: document.getElementById('helix-speed')?.textContent?.trim() ?? '',
     helixVisible: getComputedStyle(document.getElementById('helix-ui')).visibility === 'visible',
   };
 });
 check(
-  'Helix toggle frames present-day Dec 2026 cleanly at top-down 3/4 view',
-  h1.mode === 'helix' && h1.helixVisible && near(h1.elev, 1.05, 0.05),
-  `elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`,
+  'Helix toggle frames present-day Dec 2026 cleanly in Present view',
+  h1.mode === 'helix' && h1.view === 'present' && h1.helixVisible && near(h1.elev, 1.05, 0.05),
+  `view=${h1.view} elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`,
 );
 check(
-  'Dec 2026 shows all 9 active orbiting models and 3D labels',
-  h1.activeCount === 9 && h1.visibleModelLabels === 9,
-  `active=${h1.activeCount} labels=${h1.visibleModelLabels}`,
+  'Dec 2026 shows all 9 active orbiting models and 3D labels on harmonized AA v5.1 scale',
+  h1.activeCount === 9 &&
+    h1.visibleModelLabels === 9 &&
+    h1.byModel['Grok 4.6'] === 44 &&
+    h1.byModel['DeepSeek-V4.1 Flash'] === 38 &&
+    h1.byModel['Claude Opus 5.6'] === 64.8 &&
+    h1.byModel['Kimi K3.1 Pro'] === 43 &&
+    h1.byModel['Qwen4-Max'] === 43 &&
+    h1.byModel['GLM-5.4'] === 42 &&
+    h1.byModel['Mistral 5 Flash'] === 37,
+  JSON.stringify(h1.byModel),
+);
+check(
+  'Redundant Tilt in 3D subtitle text is removed',
+  h1.subtitle === 'Closer to core = higher Intelligence Index' && !/Tilt in 3D/i.test(h1.subtitle),
+  h1.subtitle,
 );
 check(
   'Frontier Core label shows live peak index (IDX 64.8)',
@@ -337,9 +354,9 @@ check(
   h1.sources.join(', '),
 );
 check(
-  'Toolbar has 2-way Intelligence / Cost lens toggle and zero legacy camera jargon buttons',
-  h1.lensCount === 2 && h1.camPresetCount === 0 && h1.legendCount === 9,
-  `lens=${h1.lensCount} cam=${h1.camPresetCount} labs=${h1.legendCount}`,
+  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 9-lab legend, and 1x speed button',
+  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 9 && h1.speedText === '1x',
+  `views=${h1.viewCount} lens=${h1.lensCount} labs=${h1.legendCount} speed=${h1.speedText}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/10-helix-present.png` });
 
@@ -359,37 +376,62 @@ check(
 );
 await hPage.screenshot({ path: `${SHOTS}/11-helix-tilted.png` });
 
-// 3) Return to home angle and scrub back to Mar 2023 (t = 0.02) -> ONLY 1 active model (GPT-4!)
+// 3) Return to home angle and scrub back to 2017 Transformer paper (Attention Is All You Need)
 await hPage.evaluate(() => {
   window.__orbit.orbit.reset(true);
-  window.__orbit.scene.setHelixState({ t: 0.02, selectedId: 'gpt-4', soloLab: null });
+  // 2017-06-12 Transformer: piecewise t ~ 0.1275
+  window.__orbit.scene.setHelixState({ t: 0.1275, selectedId: 'transformer', soloLab: null });
   window.__orbit.syncHelix();
 });
 await hPage.waitForTimeout(350);
-const h2023 = await hPage.evaluate(() => {
+const h2017 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
+  const cardText = document.getElementById('helix-card')?.textContent ?? '';
   return {
-    t: window.__orbit.scene.helixState().t,
     date: document.getElementById('helix-date')?.textContent?.trim() ?? '',
     activeCount: active.length,
     onlyModel: active[0]?.release.model ?? '',
-    visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
-      (el) => parseFloat(el.style.opacity || '0') > 0.5,
-    ).length,
-    coreLabel: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
     cardModel: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+    hasAttention: cardText.includes('Attention Is All You Need'),
+    coreLabel: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
   };
 });
 check(
-  'Scrubbing to Mar 2023 (t=0.02) shows ONLY 1 active orbiting model (GPT-4)',
-  h2023.activeCount === 1 &&
-    h2023.onlyModel === 'GPT-4' &&
-    h2023.visibleLabels === 1 &&
-    /2023/.test(h2023.date) &&
-    h2023.coreLabel.includes('16.0'),
-  `count=${h2023.activeCount} model=${h2023.onlyModel} date=${h2023.date} core=${h2023.coreLabel}`,
+  'Scrubbing to Jun 2017 shows Transformer paper (Google, Attention Is All You Need, IDX 4.0)',
+  h2017.activeCount === 1 &&
+    h2017.onlyModel === 'Transformer' &&
+    h2017.cardModel === 'Transformer' &&
+    h2017.hasAttention &&
+    /2017/.test(h2017.date) &&
+    h2017.coreLabel.includes('4.0'),
+  `count=${h2017.activeCount} model=${h2017.onlyModel} date=${h2017.date} core=${h2017.coreLabel}`,
 );
-await hPage.screenshot({ path: `${SHOTS}/12-helix-2023.png` });
+await hPage.screenshot({ path: `${SHOTS}/12-helix-2017.png` });
+
+// 3b) Scrub all the way back to 2012 AlexNet (foundations academic genesis)
+await hPage.evaluate(() => {
+  window.__orbit.scene.setHelixState({ t: 0.0021, selectedId: 'alexnet', soloLab: null });
+  window.__orbit.syncHelix();
+});
+await hPage.waitForTimeout(250);
+const h2012 = await hPage.evaluate(() => ({
+  date: document.getElementById('helix-date')?.textContent?.trim() ?? '',
+  activeCount: window.__orbit.scene.helixActiveModels().length,
+  cardModel: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+  cardLab: document.querySelector('.helix-lab-tag')?.textContent?.trim() ?? '',
+  coreLabel: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
+  stepCount: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
+}));
+check(
+  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/32, IDX 1.0, zero commercial labs yet)',
+  h2012.activeCount === 0 &&
+    h2012.cardModel === 'AlexNet' &&
+    /Foundations/i.test(h2012.cardLab) &&
+    /2012/.test(h2012.date) &&
+    h2012.coreLabel.includes('1.0') &&
+    h2012.stepCount === '1/32',
+  `step=${h2012.stepCount} model=${h2012.cardModel} lab=${h2012.cardLab} date=${h2012.date} core=${h2012.coreLabel}`,
+);
 
 // 4) Return to Dec 2026 and switch to Cost / Intelligence lens
 await hPage.evaluate(() => {
@@ -418,25 +460,122 @@ check(
   'Cost / Intelligence lens brings Mistral 5 Flash much closer to core than GPT-6.3 Astra',
   costLens.lens === 'cost' &&
     costLens.mistralR < costLens.gptR - 40 &&
-    costLens.subtitle.includes('$/Intelligence') &&
+    costLens.subtitle === 'Closer to core = lower $/Intelligence (best value)' &&
     costLens.mistralMetric.includes('/ pt') &&
     costLens.visibleLabels === 9,
-  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) labels=${costLens.visibleLabels}`,
+  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric})`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
-// 5) Step with Prev / Next buttons and click legend lab
+// 5) Cycle playback speed (1x -> 2x -> 4x -> 0.5x -> 1x) & collapse/expand bottom chart
 await hPage.click('[data-lens="intelligence"]');
 await hPage.waitForTimeout(200);
-await hPage.click('#helix-prev');
+await hPage.click('#helix-speed');
+const speed2x = await hPage.textContent('#helix-speed');
+await hPage.click('#helix-speed');
+const speed4x = await hPage.textContent('#helix-speed');
+await hPage.click('#helix-speed');
+const speedHalf = await hPage.textContent('#helix-speed');
+await hPage.click('#helix-speed');
+const speedBack = await hPage.textContent('#helix-speed');
+check(
+  'Playback speed cycles cleanly through 1x -> 2x -> 4x -> 0.5x -> 1x',
+  speed2x?.trim() === '2x' &&
+    speed4x?.trim() === '4x' &&
+    speedHalf?.trim() === '0.5x' &&
+    speedBack?.trim() === '1x',
+  `${speed2x}, ${speed4x}, ${speedHalf}, ${speedBack}`,
+);
+
+await hPage.click('#helix-dock-hide');
+await hPage.waitForTimeout(300);
+const collapsedState = await hPage.evaluate(() => ({
+  dockCollapsed: document.getElementById('helix-dock')?.classList.contains('is-collapsed') ?? false,
+  miniVisible: document.getElementById('helix-dock-mini')?.classList.contains('is-visible') ?? false,
+  miniDate: document.getElementById('helix-mini-date')?.textContent?.trim() ?? '',
+}));
+check(
+  'Hide chart collapses bottom dock and reveals unobtrusive Show timeline pill',
+  collapsedState.dockCollapsed && collapsedState.miniVisible && collapsedState.miniDate === 'DEC 2026',
+  JSON.stringify(collapsedState),
+);
+await hPage.screenshot({ path: `${SHOTS}/14-helix-collapsed.png` });
+
+await hPage.click('#helix-dock-show');
 await hPage.waitForTimeout(250);
+const expandedState = await hPage.evaluate(() => ({
+  dockCollapsed: document.getElementById('helix-dock')?.classList.contains('is-collapsed') ?? true,
+  miniVisible: document.getElementById('helix-dock-mini')?.classList.contains('is-visible') ?? true,
+}));
+check(
+  'Show timeline expands bottom chart cleanly',
+  !expandedState.dockCollapsed && !expandedState.miniVisible,
+  JSON.stringify(expandedState),
+);
+
+// 6) Toggle Full Helix (smooth corkscrew spaghetti) and verify camera morph + return to Present
+await hPage.click('[data-view="full"]');
+await hPage.waitForFunction(
+  () =>
+    window.__orbit.scene.helixState().view === 'full' &&
+    Math.abs(window.__orbit.motion.elevation - 0.24) < 0.04,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(450);
+const fullState = await hPage.evaluate(() => ({
+  view: window.__orbit.scene.helixState().view,
+  elev: window.__orbit.motion.elevation,
+  yaw: window.__orbit.motion.yaw,
+  subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
+  lensHidden: document.getElementById('helix-lens-group')?.classList.contains('is-hidden') ?? false,
+  visibleYearLabels: [...document.querySelectorAll('.label-helix-year')].filter(
+    (el) => parseFloat(el.style.opacity || '0') > 0.2,
+  ).length,
+}));
+check(
+  'Full Helix toggle smoothly morphs to oblique corkscrew view and hides radius lens',
+  fullState.view === 'full' &&
+    near(fullState.elev, 0.24, 0.04) &&
+    near(fullState.yaw, -0.56, 0.05) &&
+    fullState.lensHidden &&
+    fullState.subtitle.includes('2012-2026') &&
+    fullState.visibleYearLabels >= 5,
+  `elev=${fmt(fullState.elev)} yaw=${fmt(fullState.yaw)} years=${fullState.visibleYearLabels}`,
+);
+await hPage.screenshot({ path: `${SHOTS}/15-helix-full.png` });
+
+// Return to Present view
+await hPage.click('[data-view="present"]');
+await hPage.waitForFunction(
+  () =>
+    window.__orbit.scene.helixState().view === 'present' &&
+    Math.abs(window.__orbit.motion.elevation - 1.05) < 0.05,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(250);
+const backPresent = await hPage.evaluate(() => ({
+  view: window.__orbit.scene.helixState().view,
+  elev: window.__orbit.motion.elevation,
+  lensHidden: document.getElementById('helix-lens-group')?.classList.contains('is-hidden') ?? true,
+}));
+check(
+  'Returning to Present restores top-down orrery pose and radius lens controls',
+  backPresent.view === 'present' && near(backPresent.elev, 1.05, 0.05) && !backPresent.lensHidden,
+  `elev=${fmt(backPresent.elev)}`,
+);
+
+// 7) Step with Prev / Next buttons (32 total milestones)
+await hPage.click('#helix-prev');
+await hPage.waitForTimeout(220);
 const stepped = await hPage.evaluate(() => ({
   model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Prev button steps chronologically to Mistral 5 Flash (21/22)',
-  stepped.model.includes('Mistral 5 Flash') && stepped.count === '21/22',
+  'Prev button steps chronologically to Mistral 5 Flash (31/32)',
+  stepped.model.includes('Mistral 5 Flash') && stepped.count === '31/32',
   `${stepped.count}: ${stepped.model}`,
 );
 await hPage.click('#helix-next');
@@ -446,12 +585,12 @@ const steppedNext = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Next button steps forward to Claude Opus 5.6 (22/22)',
-  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '22/22',
+  'Next button steps forward to Claude Opus 5.6 (32/32)',
+  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '32/32',
   `${steppedNext.count}: ${steppedNext.model}`,
 );
 
-// 6) Switch back to Cycle mode cleanly
+// 8) Switch back to Cycle mode cleanly
 await hPage.click('#mode-cycle');
 await hPage.waitForFunction(
   () => window.__orbit.mode === 'cycle' && Math.abs(window.__orbit.motion.elevation - 1.22) < 0.04,

@@ -1,21 +1,27 @@
-// Present-Moment Solar-Helix Observatory (DjSadhu helical vortex):
-// - Camera rides with the present moment `t`, centered on the golden solar core.
-// - ONLY labs/models that actually existed at date `t` appear, orbiting cleanly
-//   in the horizontal X-Z plane with evenly spaced angular lanes (zero pileups).
-// - Behind every orbiting model (and the golden sun), a smooth 48-point helical
-//   comet wake corkscrews downward along -Y, fading smoothly to zero:
-//     * From top-down / 3/4 framing: crystal-clear, serene planetary orrery.
-//     * When tilted sideways in 3D: silky helical corkscrew wakes reveal themselves!
-// - Two plain-English radial lenses:
-//     * 'intelligence': distance from core = gap to #1 Intelligence Index at date t.
-//     * 'cost': distance from core = log-scaled $/Intelligence point (best value hugs core).
+// Dual-View Solar-Helix Observatory:
+// 1) 'present' (default): Present-Moment Solar Orrery (DjSadhu helical vortex):
+//    - Camera rides with present moment `t`, centered on the golden Frontier Core.
+//    - ONLY commercial labs that existed at date `t` appear, orbiting cleanly in the
+//      horizontal X-Z plane with evenly spaced angular lanes (zero pileups).
+//    - Smooth 48-point helical comet wakes corkscrew downward along -Y behind each lab.
+//    - Radial distance driven by Intelligence Index gap or Cost/Intelligence ($/pt).
+// 2) 'full': Full 2012-2026 Ascending Corkscrew Helix:
+//    - Smooth constant-radius sinusoidal TubeGeometry spirals per lab orbiting cleanly
+//      around a smooth ascending golden frontier spine from 2012 to 2026, sliced cleanly
+//      via setDrawRange at `t`, with glowing clickable milestone beacons, transparent
+//      brand logos at the wavefront, and the golden sun riding at the tip of the spine.
 import * as THREE from 'three';
 import {
   LABS,
   LAB_ORDER,
+  TIMED_RELEASES,
+  YEAR_TICKS,
   activeReleasesAt,
   costPerIndex,
   formatCostPerPt,
+  isCommercialLab,
+  orgMeta,
+  smoothFrontierAt,
   type LabId,
   type TimedRelease,
 } from './data/releases';
@@ -33,13 +39,15 @@ export type BrandIconKind =
   | 'mistral';
 
 export type HelixLens = 'intelligence' | 'cost';
+export type HelixView = 'present' | 'full';
 
 export interface HelixState {
-  /** Normalized timeline position in [0.015, 1]. */
+  /** Normalized timeline position in [0, 1]. */
   t: number;
   selectedId: string;
   soloLab: LabId | null;
   lens: HelixLens;
+  view: HelixView;
 }
 
 export interface ActiveHelixModel {
@@ -53,9 +61,16 @@ export interface ActiveHelixModel {
   dimmed: boolean;
 }
 
+export interface HelixYearAnchor {
+  label: string;
+  t: number;
+  pos: Vec3;
+}
+
 export interface HelixLayer {
   group: THREE.Group;
-  corePosition(): Vec3;
+  corePosition(state: HelixState): Vec3;
+  yearAnchors(): ReadonlyArray<HelixYearAnchor>;
   update(
     state: HelixState,
     simTime: number,
@@ -84,11 +99,18 @@ const MAX_R = 102;
 const GUIDE_RADII = [26, 51, 76, 102] as const;
 
 const WAKE_PTS = 48;
-const WAKE_SWEEP = 2.85; // ~163 deg smooth corkscrew arc behind each planet
-const WAKE_DROP = 56; // world units trailing along -Y
+const WAKE_SWEEP = 2.85;
+const WAKE_DROP = 56;
 const SUN_WAKE_DROP = 64;
-const SUN_RAY_LEN = 32; // subtle forward vector along +Y toward AGI / ASI
-const ORBIT_OMEGA = 0.16; // gentle clockwise Keplerian revolution (rad/s)
+const SUN_RAY_LEN = 32;
+const ORBIT_OMEGA = 0.16;
+
+// Full Helix smooth corkscrew constants (faithful to clean sinusoidal geometry)
+const SPINE_HALF_LEN = 116;
+const SPINE_SEGS = 180;
+const SPINE_RADIAL = 8;
+const FULL_LAB_SEGS = 260;
+const FULL_LAB_RADIAL = 5;
 
 interface RibbonTrail {
   mesh: THREE.Mesh;
@@ -166,7 +188,6 @@ function updateRibbonFromSpine(
     const py = spine[i * 3 + 1];
     const pz = spine[i * 3 + 2];
 
-    // Forward tangent along spine
     const iPrev = Math.max(0, i - 1);
     const iNext = Math.min(count - 1, i + 1);
     let tx = spine[iNext * 3] - spine[iPrev * 3];
@@ -177,12 +198,10 @@ function updateRibbonFromSpine(
     ty /= tLen;
     tz /= tLen;
 
-    // View vector from point to camera
     const vx = camPos.x - px;
     const vy = camPos.y - py;
     const vz = camPos.z - pz;
 
-    // Side vector = normalize(cross(tangent, view))
     let sx = ty * vz - tz * vy;
     let sy = tz * vx - tx * vz;
     let sz = tx * vy - ty * vx;
@@ -191,7 +210,6 @@ function updateRibbonFromSpine(
     sy /= sLen;
     sz /= sLen;
 
-    // Taper width cleanly from planet head to tail tip
     const hw = headHalfWidth * Math.pow(1 - u, 1.35) + 0.04;
     const idx0 = i * 6;
     posArr[idx0] = px + sx * hw;
@@ -201,7 +219,6 @@ function updateRibbonFromSpine(
     posArr[idx0 + 4] = py - sy * hw;
     posArr[idx0 + 5] = pz - sz * hw;
 
-    // Smooth additive brightness fade (black = 0 alpha under AdditiveBlending)
     const fadeRibbon = Math.pow(1 - u, 1.85) * brightness * 0.62;
     const rr = baseColor.r * fadeRibbon;
     const rg = baseColor.g * fadeRibbon;
@@ -231,7 +248,15 @@ export function createHelixLayer(
   const group = new THREE.Group();
   group.visible = false;
 
-  // 1) Whisper-quiet concentric orbital rings in the horizontal X-Z plane
+  const presentGroup = new THREE.Group();
+  const fullGroup = new THREE.Group();
+  fullGroup.visible = false;
+  group.add(presentGroup, fullGroup);
+
+  // =========================================================================
+  // PART A: PRESENT-MOMENT SOLAR ORRERY (default view)
+  // =========================================================================
+
   const ringVerts: number[] = [];
   const ringSegs = 96;
   for (const r of GUIDE_RADII) {
@@ -258,18 +283,15 @@ export function createHelixLayer(
   });
   const guideRings = new THREE.LineSegments(guideGeo, guideMat);
   guideRings.renderOrder = 1;
-  group.add(guideRings);
+  presentGroup.add(guideRings);
 
-  // 2) Subtle fading golden wake trailing behind the sun along -Y
-  //    + faint forward vector ray ahead along +Y hinting at the climb toward AGI & ASI
   const sunWake = createRibbonTrail(WAKE_PTS, 2);
   const sunForwardRay = createRibbonTrail(18, 2);
   const sunColor = new THREE.Color('#f5be67');
   const sunRayColor = new THREE.Color('#ffe0a8');
-  group.add(sunWake.mesh, sunWake.line, sunForwardRay.mesh, sunForwardRay.line);
+  presentGroup.add(sunWake.mesh, sunWake.line, sunForwardRay.mesh, sunForwardRay.line);
 
-  // 3) Preallocated sprites + helical comet wakes for all 9 labs
-  interface LabEntry {
+  interface PresentLabEntry {
     id: LabId;
     slot: number;
     color: THREE.Color;
@@ -281,7 +303,7 @@ export function createHelixLayer(
     pos: Vec3;
   }
 
-  const labEntries = new Map<LabId, LabEntry>();
+  const presentLabs = new Map<LabId, PresentLabEntry>();
   LAB_ORDER.forEach((id, slot) => {
     const lab = LABS[id];
     const sprite = new THREE.Sprite(
@@ -295,14 +317,14 @@ export function createHelixLayer(
     sprite.scale.setScalar(10.5);
     sprite.renderOrder = 7;
     sprite.visible = false;
-    group.add(sprite);
+    presentGroup.add(sprite);
 
     const wake = createRibbonTrail(WAKE_PTS, 3);
     wake.mesh.visible = false;
     wake.line.visible = false;
-    group.add(wake.mesh, wake.line);
+    presentGroup.add(wake.mesh, wake.line);
 
-    labEntries.set(id, {
+    presentLabs.set(id, {
       id,
       slot,
       color: new THREE.Color(lab.color),
@@ -315,7 +337,6 @@ export function createHelixLayer(
     });
   });
 
-  // 4) Selection halo ring + radial golden tether from sun to selected model
   const selRingMat = new THREE.MeshBasicMaterial({
     color: '#f5be67',
     transparent: true,
@@ -326,7 +347,7 @@ export function createHelixLayer(
   const selRing = new THREE.Mesh(new THREE.RingGeometry(6.8, 7.6, 40), selRingMat);
   selRing.renderOrder = 6;
   selRing.visible = false;
-  group.add(selRing);
+  presentGroup.add(selRing);
 
   const tetherArr = new Float32Array(6);
   const tetherGeo = new THREE.BufferGeometry();
@@ -340,12 +361,182 @@ export function createHelixLayer(
   const tetherLine = new THREE.Line(tetherGeo, tetherMat);
   tetherLine.renderOrder = 4;
   tetherLine.visible = false;
-  group.add(tetherLine);
+  presentGroup.add(tetherLine);
+
+  // =========================================================================
+  // PART B: FULL HELIX (smooth sweeping 2012-2026 sinusoidal corkscrew)
+  // =========================================================================
+
+  const fullCoreAt = (u: number): Vec3 => {
+    const t = Math.max(0, Math.min(1, u));
+    const x = DEEPSEEK_CX + (t - 0.5) * SPINE_HALF_LEN * 2;
+    const score = smoothFrontierAt(t);
+    const y = (score - 24) * 1.06 + 14;
+    return { x, y, z: DEEPSEEK_CZ };
+  };
+
+  const fullLabPosAt = (labId: LabId, u: number): Vec3 => {
+    const lab = LABS[labId];
+    const c = fullCoreAt(u);
+    const r = lab.helixRadius;
+    const angle = lab.helixPhase + u * TAU * lab.helixTurns;
+    return {
+      x: c.x,
+      y: c.y + Math.sin(angle) * r,
+      z: c.z + Math.cos(angle) * r,
+    };
+  };
+
+  const fullMilestonePos = (r: TimedRelease): Vec3 =>
+    isCommercialLab(r.lab) ? fullLabPosAt(r.lab, r.t) : fullCoreAt(r.t);
+
+  // 1) Golden Frontier Spine tube + dashed future preview
+  const spinePts: THREE.Vector3[] = [];
+  for (let i = 0; i <= SPINE_SEGS; i++) {
+    const p = fullCoreAt(i / SPINE_SEGS);
+    spinePts.push(new THREE.Vector3(p.x, p.y, p.z));
+  }
+  const spineCurve = new THREE.CatmullRomCurve3(spinePts);
+  const spineGeo = new THREE.TubeGeometry(spineCurve, SPINE_SEGS, 1.05, SPINE_RADIAL, false);
+  const spineMat = new THREE.MeshBasicMaterial({
+    color: '#f5be67',
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const spineMesh = new THREE.Mesh(spineGeo, spineMat);
+  spineMesh.renderOrder = 2;
+  fullGroup.add(spineMesh);
+
+  const spineFutureGeo = new THREE.BufferGeometry().setFromPoints(spinePts);
+  const spineFutureMat = new THREE.LineDashedMaterial({
+    color: '#f5be67',
+    transparent: true,
+    opacity: 0.24,
+    dashSize: 3.6,
+    gapSize: 3.4,
+    depthWrite: false,
+  });
+  const spineFutureLine = new THREE.Line(spineFutureGeo, spineFutureMat);
+  spineFutureLine.computeLineDistances();
+  fullGroup.add(spineFutureLine);
+
+  // 2) Subtle Y-Z year reference rings at major years
+  const fullRingTicks = YEAR_TICKS.filter((yr) => yr.label !== '2022');
+  const yrRingVerts: number[] = [];
+  const yrSegs = 56;
+  const yrRingR = 58;
+  for (const yr of fullRingTicks) {
+    const c = fullCoreAt(yr.t);
+    for (let s = 0; s < yrSegs; s++) {
+      const a0 = (s / yrSegs) * TAU;
+      const a1 = ((s + 1) / yrSegs) * TAU;
+      yrRingVerts.push(
+        c.x,
+        c.y + Math.sin(a0) * yrRingR,
+        c.z + Math.cos(a0) * yrRingR,
+        c.x,
+        c.y + Math.sin(a1) * yrRingR,
+        c.z + Math.cos(a1) * yrRingR,
+      );
+    }
+  }
+  const yearRingsGeo = new THREE.BufferGeometry();
+  yearRingsGeo.setAttribute('position', new THREE.Float32BufferAttribute(yrRingVerts, 3));
+  const yearRingsMat = new THREE.LineBasicMaterial({
+    color: '#9db4df',
+    transparent: true,
+    opacity: 0.12,
+    depthWrite: false,
+  });
+  const yearRings = new THREE.LineSegments(yearRingsGeo, yearRingsMat);
+  fullGroup.add(yearRings);
+
+  // 3) 9 smooth constant-radius sinusoidal TubeGeometry spirals + leading brand emblems
+  const fullLabs = new Map<
+    LabId,
+    {
+      tube: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      sprite: THREE.Sprite;
+    }
+  >();
+
+  for (const id of LAB_ORDER) {
+    const lab = LABS[id];
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= FULL_LAB_SEGS; i++) {
+      const p = fullLabPosAt(id, i / FULL_LAB_SEGS);
+      pts.push(new THREE.Vector3(p.x, p.y, p.z));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tubeGeo = new THREE.TubeGeometry(curve, FULL_LAB_SEGS, 0.44, FULL_LAB_RADIAL, false);
+    const mat = new THREE.MeshBasicMaterial({
+      color: lab.color,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const tube = new THREE.Mesh(tubeGeo, mat);
+    tube.renderOrder = 2;
+    fullGroup.add(tube);
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: textures[lab.icon],
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      }),
+    );
+    sprite.scale.setScalar(9.6);
+    sprite.renderOrder = 7;
+    fullGroup.add(sprite);
+
+    fullLabs.set(id, { tube, mat, sprite });
+  }
+
+  // 4) Glowing clickable milestone beacons + selection halo ring
+  const beaconGeo = new THREE.SphereGeometry(1.75, 14, 14);
+  const beacons = TIMED_RELEASES.map((release) => {
+    const meta = orgMeta(release.lab);
+    const mat = new THREE.MeshBasicMaterial({
+      color: meta.color,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(beaconGeo, mat);
+    const p = fullMilestonePos(release);
+    mesh.position.set(p.x, p.y, p.z);
+    mesh.renderOrder = 5;
+    fullGroup.add(mesh);
+    return { release, mesh, mat };
+  });
+
+  const fullSelRingMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const fullSelRing = new THREE.Mesh(new THREE.RingGeometry(3.4, 4.3, 32), fullSelRingMat);
+  fullSelRing.renderOrder = 6;
+  fullSelRing.visible = false;
+  fullGroup.add(fullSelRing);
+
+  const yearAnchorsCache: HelixYearAnchor[] = fullRingTicks.map((yr) => {
+    const c = fullCoreAt(yr.t);
+    return { label: yr.label, t: yr.t, pos: { x: c.x, y: c.y - 52, z: c.z } };
+  });
 
   const tmpProj = new THREE.Vector3();
   let lastActiveCache: ActiveHelixModel[] = [];
 
-  function computeTargets(state: HelixState): Map<LabId, { release: TimedRelease; targetR: number }> {
+  function computePresentTargets(
+    state: HelixState,
+  ): Map<LabId, { release: TimedRelease; targetR: number }> {
     const active = activeReleasesAt(state.t);
     const map = new Map<LabId, { release: TimedRelease; targetR: number }>();
     if (!active.length) return map;
@@ -356,19 +547,24 @@ export function createHelixLayer(
         if (r.index > topIdx) topIdx = r.index;
       }
       for (const r of active) {
+        if (!isCommercialLab(r.lab)) continue;
         const gap = Math.max(0, topIdx - r.index);
-        const targetR = Math.min(MAX_R, INNER_R + gap * 3.05);
+        const targetR = Math.min(MAX_R, INNER_R + gap * 2.95);
         map.set(r.lab, { release: r, targetR });
       }
     } else {
+      // Skip academic papers with null blendedPricePerM in Cost / Intelligence lens
+      const priced = active.filter((r) => costPerIndex(r) !== null);
+      if (!priced.length) return map;
       let minC = Infinity;
-      for (const r of active) {
-        const c = costPerIndex(r);
+      for (const r of priced) {
+        const c = costPerIndex(r)!;
         if (c < minC) minC = c;
       }
       const floor = Math.max(0.001, minC);
-      for (const r of active) {
-        const logRatio = Math.max(0, Math.log10(costPerIndex(r) / floor));
+      for (const r of priced) {
+        if (!isCommercialLab(r.lab)) continue;
+        const logRatio = Math.max(0, Math.log10(costPerIndex(r)! / floor));
         const targetR = Math.min(MAX_R, INNER_R + logRatio * 48);
         map.set(r.lab, { release: r, targetR });
       }
@@ -378,24 +574,84 @@ export function createHelixLayer(
 
   return {
     group,
-    corePosition: () => ({ x: SUN_X, y: SUN_Y, z: SUN_Z }),
+    corePosition: (state) =>
+      state.view === 'full' ? fullCoreAt(state.t) : { x: SUN_X, y: SUN_Y, z: SUN_Z },
+    yearAnchors: () => yearAnchorsCache,
     activeModels: () => lastActiveCache,
     update(state, simTime, dt, visible, camera) {
       group.visible = visible;
       if (!visible) return;
 
-      const targets = computeTargets(state);
+      const isFull = state.view === 'full';
+      presentGroup.visible = !isFull;
+      fullGroup.visible = isFull;
+
+      if (isFull) {
+        const t = Math.max(0, Math.min(1, state.t));
+        const spineDrawSegs = Math.max(1, Math.round(t * SPINE_SEGS));
+        spineGeo.setDrawRange(0, spineDrawSegs * SPINE_RADIAL * 6);
+        spineFutureLine.visible = t < 0.99;
+
+        const selected =
+          TIMED_RELEASES.find((r) => r.id === state.selectedId) ??
+          TIMED_RELEASES[TIMED_RELEASES.length - 1];
+        const highlightLab =
+          state.soloLab ?? (isCommercialLab(selected.lab) ? selected.lab : null);
+
+        const labDrawSegs = Math.max(1, Math.round(t * FULL_LAB_SEGS));
+        const labDrawCount = labDrawSegs * FULL_LAB_RADIAL * 6;
+
+        for (const id of LAB_ORDER) {
+          const entry = fullLabs.get(id)!;
+          entry.tube.geometry.setDrawRange(0, labDrawCount);
+          const isHi = id === highlightLab;
+          if (state.soloLab) {
+            entry.mat.opacity = isHi ? 0.88 : 0.08;
+            entry.sprite.material.opacity = isHi ? 1 : 0.16;
+          } else {
+            entry.mat.opacity = isHi ? 0.82 : 0.28;
+            entry.sprite.material.opacity = isHi ? 1 : 0.86;
+          }
+          const p = fullLabPosAt(id, t);
+          entry.sprite.position.set(p.x, p.y, p.z);
+          entry.sprite.scale.setScalar(isHi ? 11.4 : 8.8);
+        }
+
+        const pulse = 1 + 0.14 * Math.sin(simTime * 3.8);
+        let ringPlaced = false;
+        for (const b of beacons) {
+          const unlocked = b.release.t <= t + 0.01;
+          const isSel = b.release.id === selected.id;
+          const matchesSolo = !state.soloLab || state.soloLab === b.release.lab;
+          b.mesh.visible = unlocked;
+          if (!unlocked) continue;
+          const meta = orgMeta(b.release.lab);
+          b.mat.color.set(isSel ? '#ffffff' : meta.color);
+          b.mat.opacity = isSel ? 1 : matchesSolo ? 0.92 : 0.18;
+          b.mesh.scale.setScalar(isSel ? 1.55 * pulse : b.release.landmark ? 1.15 : matchesSolo ? 0.95 : 0.7);
+          if (isSel) {
+            fullSelRing.visible = true;
+            fullSelRing.position.copy(b.mesh.position);
+            fullSelRing.lookAt(camera.position);
+            fullSelRing.scale.setScalar(0.95 + 0.16 * Math.sin(simTime * 3.8));
+            ringPlaced = true;
+          }
+        }
+        if (!ringPlaced) fullSelRing.visible = false;
+        lastActiveCache = [];
+        return;
+      }
+
+      // ---- PRESENT-MOMENT SOLAR ORRERY UPDATE ----
+      const targets = computePresentTargets(state);
       const radiusLerp = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dt)) * 7.5);
 
-      // How tilted is the camera? (0 when top-down, 1 when horizontal sideways)
       const camDx = camera.position.x - SUN_X;
       const camDy = camera.position.y - SUN_Y;
       const camDz = camera.position.z - SUN_Z;
       const camHoriz = Math.hypot(camDx, camDz);
       const tiltFactor = Math.min(1, camHoriz / Math.max(1, Math.hypot(camHoriz, camDy)));
 
-      // Update soft golden sun wake trailing straight downward along -Y
-      // (subtle from top-down, richer when tilted sideways in 3D)
       for (let i = 0; i < WAKE_PTS; i++) {
         const u = i / (WAKE_PTS - 1);
         sunWake.spine[i * 3] = SUN_X;
@@ -405,7 +661,6 @@ export function createHelixLayer(
       const wakeVis = 0.18 + tiltFactor * 0.62;
       updateRibbonFromSpine(sunWake, WAKE_PTS, camera.position, sunColor, 1.9, wakeVis, 0.34);
 
-      // Update whisper-faint forward vector ray pointing along +Y (path ahead toward AGI & ASI)
       for (let i = 0; i < 18; i++) {
         const u = i / 17;
         sunForwardRay.spine[i * 3] = SUN_X;
@@ -416,10 +671,10 @@ export function createHelixLayer(
       updateRibbonFromSpine(sunForwardRay, 18, camera.position, sunRayColor, 0.68, rayVis, 0.28);
 
       const nextActive: ActiveHelixModel[] = [];
-      let selectedEntry: LabEntry | null = null;
+      let selectedEntry: PresentLabEntry | null = null;
 
       for (const id of LAB_ORDER) {
-        const entry = labEntries.get(id)!;
+        const entry = presentLabs.get(id)!;
         const info = targets.get(id);
         if (!info) {
           entry.wasActive = false;
@@ -456,7 +711,6 @@ export function createHelixLayer(
         entry.sprite.scale.setScalar(isSelected ? 12.6 : 10.2);
         entry.sprite.material.opacity = dimmed ? 0.2 : 1.0;
 
-        // Build smooth 48-point helical corkscrew wake trailing along -Y
         const spine = entry.wake.spine;
         for (let i = 0; i < WAKE_PTS; i++) {
           const u = i / (WAKE_PTS - 1);
@@ -522,6 +776,26 @@ export function createHelixLayer(
       }
     },
     pickActive(clientX, clientY, camera, canvasRect, state) {
+      if (state.view === 'full') {
+        const t = Math.max(0, Math.min(1, state.t));
+        let best: TimedRelease | null = null;
+        let bestD = 24;
+        for (const b of beacons) {
+          if (b.release.t > t + 0.01) continue;
+          if (state.soloLab && b.release.lab !== state.soloLab) continue;
+          tmpProj.copy(b.mesh.position).project(camera);
+          if (tmpProj.z < -1 || tmpProj.z > 1) continue;
+          const sx = canvasRect.left + (tmpProj.x * 0.5 + 0.5) * canvasRect.width;
+          const sy = canvasRect.top + (-tmpProj.y * 0.5 + 0.5) * canvasRect.height;
+          const d = Math.hypot(sx - clientX, sy - clientY);
+          if (d < bestD) {
+            bestD = d;
+            best = b.release;
+          }
+        }
+        return best;
+      }
+
       let best: TimedRelease | null = null;
       let bestD = 30;
       for (const item of lastActiveCache) {
@@ -553,12 +827,27 @@ export function createHelixLayer(
       selRingMat.dispose();
       tetherGeo.dispose();
       tetherMat.dispose();
-      for (const entry of labEntries.values()) {
+      for (const entry of presentLabs.values()) {
         entry.sprite.material.dispose();
         entry.wake.geo.dispose();
         entry.wake.mat.dispose();
         entry.wake.lineGeo.dispose();
         entry.wake.lineMat.dispose();
+      }
+      spineGeo.dispose();
+      spineMat.dispose();
+      spineFutureGeo.dispose();
+      spineFutureMat.dispose();
+      yearRingsGeo.dispose();
+      yearRingsMat.dispose();
+      beaconGeo.dispose();
+      for (const b of beacons) b.mat.dispose();
+      fullSelRing.geometry.dispose();
+      fullSelRingMat.dispose();
+      for (const entry of fullLabs.values()) {
+        entry.tube.geometry.dispose();
+        entry.mat.dispose();
+        entry.sprite.material.dispose();
       }
     },
   };

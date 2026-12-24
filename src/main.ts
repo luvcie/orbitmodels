@@ -14,7 +14,7 @@ import {
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixLens } from './helix';
+import type { HelixLens, HelixView } from './helix';
 import { createHelixUi } from './helixUi';
 
 const app = document.getElementById('app')!;
@@ -34,6 +34,17 @@ function helixHomePose(): CameraTarget {
   return narrow
     ? { yaw: 0.08, elev: 1.05, depth: 0.1, panX: 0, panY: -12 }
     : { yaw: 0.08, elev: 1.05, depth: 0.05, panX: 34, panY: -22 };
+}
+
+function helixFullPose(): CameraTarget {
+  const narrow = window.innerWidth <= 900;
+  return narrow
+    ? { yaw: -0.56, elev: 0.24, depth: 0.22, panX: 0, panY: -8 }
+    : { yaw: -0.56, elev: 0.24, depth: 0.08, panX: 14, panY: -6 };
+}
+
+function helixPoseFor(view: HelixView): CameraTarget {
+  return view === 'full' ? helixFullPose() : helixHomePose();
 }
 
 let hovered: BodyId | null = null;
@@ -125,7 +136,7 @@ const scene = createScene(canvas, motion, {
     if (motion.mode === 'helix') {
       if (helixUi.isPlaying() && !motion.paused) {
         const cur = scene.helixState();
-        let nextT = cur.t + dt * 0.085;
+        let nextT = cur.t + dt * 0.075 * helixUi.playbackSpeed();
         if (nextT >= 1) {
           nextT = 1;
           helixUi.setPlaying(false);
@@ -253,10 +264,17 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
     scene.setHelixState({ lens });
     helixUi.sync(scene.helixState());
   },
+  onChangeView(view: HelixView) {
+    scene.setHelixState({ view });
+    const target = helixPoseFor(view);
+    orbit.setHomePose(target);
+    orbit.flyTo(target, 680, motion.reduced);
+    helixUi.sync(scene.helixState());
+  },
   onTogglePlay(on) {
     if (on && scene.helixState().t >= 0.99) {
-      const first = latestReleaseAt(0.015, scene.helixState().soloLab);
-      scene.setHelixState({ t: 0.015, selectedId: first.id });
+      const first = latestReleaseAt(0, scene.helixState().soloLab);
+      scene.setHelixState({ t: 0, selectedId: first.id });
     }
     if (on && motion.paused) {
       motion.paused = false;
@@ -279,7 +297,7 @@ function setMode(next: 'cycle' | 'helix', instant = motion.reduced) {
 
   if (isHelix) {
     setHoverState(null);
-    const home = helixHomePose();
+    const home = helixPoseFor(scene.helixState().view);
     orbit.setHomePose(home);
     orbit.flyTo(home, 680, instant);
     helixUi.sync(scene.helixState());
