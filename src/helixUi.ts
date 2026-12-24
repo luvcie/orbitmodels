@@ -1,7 +1,7 @@
 // Helix Research Mode UI: Present vs. Full Helix view toggle, Intelligence vs.
 // Cost/Intelligence lens toggle, playback speed control, collapsible bottom chart
 // with unobtrusive mini-bar, Prev/Next milestone stepping, dual-mode chart with
-// hover tooltips, clickable 9-lab legend, and permanent-link research card.
+// hover tooltips, clickable 11-lab legend, and permanent-link research card.
 import {
   FIRST_PRICED_T,
   LABS,
@@ -217,7 +217,7 @@ export function createHelixUi(
     const meta = orgMeta(rel.lab);
     const tag = rel.openWeights ? 'Open' : 'Closed';
     const cptVal = costPerIndex(rel);
-    const cpt = cptVal === null ? 'N/A (Research)' : `${formatCostPerPt(cptVal)} / pt`;
+    const cpt = cptVal === null ? 'N/A' : `${formatCostPerPt(cptVal)} / pt`;
     cardEl.innerHTML = `
       <div class="helix-card-head">
         <span class="helix-lab-tag" style="--lab-color:${meta.color}">

@@ -37,7 +37,9 @@ export type BrandIconKind =
   | 'grok'
   | 'kimi'
   | 'glm'
-  | 'mistral';
+  | 'mistral'
+  | 'meta'
+  | 'minimax';
 
 export type HelixLens = 'intelligence' | 'cost';
 export type HelixView = 'present' | 'full';
@@ -120,7 +122,9 @@ const LAB_ORBITS: Record<LabId, OrbitalElements> = {
   anthropic: { ecc: 0, inc:  0.02,  node: 0.30, peri: 0.40, phase0: 0.35 },
   openai:    { ecc: 0, inc: -0.035, node: 1.40, peri: 1.90, phase0: 2.20 },
   google:    { ecc: 0, inc:  0.045, node: 2.60, peri: 3.10, phase0: 4.10 },
+  meta:      { ecc: 0, inc: -0.04,  node: 1.85, peri: 2.55, phase0: 4.36 },
   kimi:      { ecc: 0, inc: -0.055, node: 0.90, peri: 0.80, phase0: 5.20 },
+  minimax:   { ecc: 0, inc:  0.05,  node: 3.25, peri: 1.65, phase0: 0.35 },
   deepseek:  { ecc: 0, inc:  0.07,  node: 3.80, peri: 2.40, phase0: 1.25 },
   qwen:      { ecc: 0, inc: -0.045, node: 4.90, peri: 4.20, phase0: 3.30 },
   glm:       { ecc: 0, inc:  0.06,  node: 5.50, peri: 5.00, phase0: 0.15 },
@@ -555,7 +559,7 @@ export function createHelixLayer(
   const yearRings = new THREE.LineSegments(yearRingsGeo, yearRingsMat);
   fullGroup.add(yearRings);
 
-  // 3) 9 smooth constant-radius sinusoidal TubeGeometry spirals + leading brand emblems
+  // 3) 11 smooth constant-radius sinusoidal TubeGeometry spirals + leading brand emblems
   const fullLabs = new Map<
     LabId,
     {

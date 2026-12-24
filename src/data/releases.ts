@@ -7,10 +7,12 @@ export type LabId =
   | 'openai'
   | 'anthropic'
   | 'google'
+  | 'meta'
   | 'deepseek'
   | 'qwen'
   | 'xai'
   | 'kimi'
+  | 'minimax'
   | 'glm'
   | 'mistral';
 
@@ -25,7 +27,18 @@ export interface OrgMeta {
 
 export interface LabMeta extends OrgMeta {
   id: LabId;
-  icon: 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'grok' | 'kimi' | 'glm' | 'mistral';
+  icon:
+    | 'openai'
+    | 'claude'
+    | 'gemini'
+    | 'meta'
+    | 'deepseek'
+    | 'qwen'
+    | 'grok'
+    | 'kimi'
+    | 'minimax'
+    | 'glm'
+    | 'mistral';
   /** Evenly spaced angular lane around the golden frontier core (radians). */
   laneAngle: number;
   /** Smooth corkscrew orbital radius in Full Helix view (world units). */
@@ -70,7 +83,7 @@ export interface ReleaseEntry {
 }
 
 const TAU = Math.PI * 2;
-const lane = (slot: number) => (slot / 9) * TAU + 0.35;
+const lane = (slot: number) => (slot / 11) * TAU + 0.35;
 
 export const FOUNDATIONS_META: OrgMeta = {
   id: 'foundations',
@@ -189,6 +202,30 @@ export const LABS: Record<LabId, LabMeta> = {
     helixPhase: 4.75,
     core6: false,
   },
+  meta: {
+    id: 'meta',
+    name: 'Meta',
+    org: 'Meta AI',
+    color: '#2ea8ff',
+    icon: 'meta',
+    laneAngle: lane(9),
+    helixRadius: 35,
+    helixTurns: 2.8,
+    helixPhase: 1.75,
+    core6: false,
+  },
+  minimax: {
+    id: 'minimax',
+    name: 'MiniMax',
+    org: 'MiniMax',
+    color: '#f2557a',
+    icon: 'minimax',
+    laneAngle: lane(10),
+    helixRadius: 46,
+    helixTurns: 2.25,
+    helixPhase: 5.75,
+    core6: false,
+  },
 };
 
 export function orgMeta(id: ReleaseOrgId): OrgMeta {
@@ -203,10 +240,12 @@ export const LAB_ORDER: readonly LabId[] = [
   'openai',
   'anthropic',
   'google',
+  'meta',
   'deepseek',
   'qwen',
   'xai',
   'kimi',
+  'minimax',
   'glm',
   'mistral',
 ];
@@ -352,6 +391,25 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
+    id: 'chinchilla',
+    date: '2022-03-29',
+    lab: 'google',
+    model: 'Chinchilla',
+    shortLabel: 'Chinchilla',
+    index: 10,
+    indexBasis: 'Normalized est.',
+    openWeights: false,
+    params: '70B Dense (1.4T tokens)',
+    compute: '~5.76e23 FLOP (Epoch)',
+    pricePerM: 'Research Paper',
+    blendedPricePerM: null,
+    summary: 'Compute-optimal scaling laws showing 70B trained on 1.4T tokens beat 280B Gopher, reshaping modern LLM training.',
+    sources: [
+      { label: 'arXiv:2203.15556', url: 'https://arxiv.org/abs/2203.15556' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
     id: 'chatgpt-3-5',
     date: '2022-11-30',
     lab: 'openai',
@@ -368,6 +426,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'Conversational RLHF alignment breakthrough that brought general-purpose language models into global mainstream use.',
     sources: [
       { label: 'OpenAI Post', url: 'https://openai.com/index/chatgpt/' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'llama-1',
+    date: '2023-02-24',
+    lab: 'meta',
+    model: 'LLaMA',
+    shortLabel: 'LLaMA',
+    landmark: true,
+    index: 12,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '7B-65B Dense',
+    compute: '1.4T tokens (2048 A100)',
+    pricePerM: 'Open Weights (Research)',
+    blendedPricePerM: null,
+    summary: 'Compact 7B-65B open foundation models trained on public data that sparked the global open-weights ecosystem.',
+    sources: [
+      { label: 'arXiv:2302.13971', url: 'https://arxiv.org/abs/2302.13971' },
       { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
@@ -410,6 +488,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
+    id: 'mixtral-8x7b',
+    date: '2023-12-11',
+    lab: 'mistral',
+    model: 'Mixtral 8x7B',
+    shortLabel: 'Mixtral 8x7B',
+    index: 15,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '46.7B / 12.9B active MoE',
+    compute: 'Apache 2.0 Sparse MoE',
+    pricePerM: '$0.24 / $0.24 (Open)',
+    blendedPricePerM: 0.24,
+    summary: 'Apache 2.0 sparse Mixture-of-Experts matching 70B-class quality at 13B active cost, popularizing open MoE.',
+    sources: [
+      { label: 'Mistral Post', url: 'https://mistral.ai/news/mixtral-of-experts' },
+      { label: 'arXiv:2401.04088', url: 'https://arxiv.org/abs/2401.04088' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/mistralai/Mixtral-8x7B-v0.1' },
+    ],
+  },
+  {
     id: 'claude-3-opus',
     date: '2024-03-04',
     lab: 'anthropic',
@@ -445,6 +543,27 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-3-5-sonnet' },
       { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
+    ],
+  },
+  {
+    id: 'llama-3-1-405b',
+    date: '2024-07-23',
+    lab: 'meta',
+    model: 'Llama 3.1 405B',
+    shortLabel: 'Llama 3.1',
+    landmark: true,
+    index: 21,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '405B Dense (128K)',
+    compute: '~3.8e25 FLOP (16k H100)',
+    pricePerM: '$2.75 / $2.75 (Hosted)',
+    blendedPricePerM: 2.75,
+    summary: 'First open-weights frontier-scale 405B model to rival closed GPT-4o across reasoning, coding, and multilingual tasks.',
+    sources: [
+      { label: 'Meta Post', url: 'https://ai.meta.com/blog/meta-llama-3-1/' },
+      { label: 'arXiv:2407.21783', url: 'https://arxiv.org/abs/2407.21783' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/meta-llama/Llama-3.1-405B' },
     ],
   },
   {
@@ -564,6 +683,25 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-4' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/claude-4-opus' },
+    ],
+  },
+  {
+    id: 'minimax-m1',
+    date: '2025-06-16',
+    lab: 'minimax',
+    model: 'MiniMax-M1',
+    shortLabel: 'MiniMax-M1',
+    index: 30,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '456B / 45.9B active MoE',
+    compute: '1M ctx Lightning Attn',
+    pricePerM: '$0.40 / $2.20',
+    blendedPricePerM: 0.85,
+    summary: 'Open-weight hybrid Lightning Attention reasoning model with 1M context and CISPO reinforcement learning.',
+    sources: [
+      { label: 'arXiv:2506.13585', url: 'https://arxiv.org/abs/2506.13585' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/MiniMaxAI/MiniMax-M1-80k' },
     ],
   },
   {
@@ -695,6 +833,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/grok-4-7' }],
   },
   {
+    id: 'muse-wonder-full',
+    date: '2026-10-12',
+    lab: 'meta',
+    model: 'Muse Wonder Full',
+    shortLabel: 'Muse Wonder',
+    landmark: true,
+    index: 46,
+    indexBasis: 'AA v5.1',
+    openWeights: false,
+    params: 'Closed Frontier (1M)',
+    compute: 'Active Memory / Focus',
+    pricePerM: 'Subscription (API: $4/$20)',
+    blendedPricePerM: null,
+    summary: 'Meta Superintelligence Labs flagship scoring 46 on AA Intelligence Index v5.1 (#4 lab globally) for long-horizon agents.',
+    sources: [
+      { label: 'Meta Announcement', url: 'https://about.fb.com/news/2026/10/introducing-muse-wonder-models/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/muse-wonder-full' },
+    ],
+  },
+  {
     id: 'kimi-k3-1-pro',
     date: '2026-10-15',
     lab: 'kimi',
@@ -758,6 +916,27 @@ export const RELEASES: readonly ReleaseEntry[] = [
     blendedPricePerM: 2.15,
     summary: 'Z.ai loop-transformer architecture reaching 37 on AA v5.1 for extended multi-step reasoning and software agents.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/glm-5-4' }],
+  },
+  {
+    id: 'minimax-m4',
+    date: '2026-12-03',
+    lab: 'minimax',
+    model: 'MiniMax-M4',
+    shortLabel: 'MiniMax-M4',
+    landmark: true,
+    index: 43,
+    indexBasis: 'AA v5.1',
+    openWeights: false,
+    params: '2.74T / 66B active MoE',
+    compute: '1M ctx MSA2 + MFlashKV',
+    pricePerM: '$0.80 / $3.10',
+    blendedPricePerM: 1.38,
+    summary: 'Natively multimodal 2.74T MoE scoring 43 on AA Intelligence Index v5.1 (#6 lab globally) with strong cost efficiency.',
+    sources: [
+      { label: 'MiniMax Blog', url: 'https://www.minimax.io/blog/m4' },
+      { label: 'GitHub Repo', url: 'https://github.com/MiniMax-AI/MiniMax-M4' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/minimax-m4' },
+    ],
   },
   {
     id: 'gpt-6-3-astra',
@@ -964,7 +1143,7 @@ export function costPerIndex(r: { blendedPricePerM: number | null; index: number
 }
 
 export function formatBlendedPrice(p: number | null): string {
-  return p === null ? 'N/A (Research)' : `$${p.toFixed(2)}`;
+  return p === null ? 'N/A' : `$${p.toFixed(2)}`;
 }
 
 export function formatCostPerPt(v: number | null): string {

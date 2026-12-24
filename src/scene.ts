@@ -111,6 +111,8 @@ function makeBrandTexture(
     kimi: ['rgba(70,211,190,0.34)', 'rgba(38,166,154,0.09)'],
     glm: ['rgba(242,193,78,0.34)', 'rgba(210,152,44,0.08)'],
     mistral: ['rgba(255,111,76,0.36)', 'rgba(245,158,11,0.09)'],
+    meta: ['rgba(46,168,255,0.34)', 'rgba(4,103,223,0.09)'],
+    minimax: ['rgba(242,85,122,0.34)', 'rgba(231,53,98,0.09)'],
   };
   const [h0, h1] = haloSpec[kind];
   const halo = ctx.createRadialGradient(half, half, size * 0.05, half, half, half * 0.96);
@@ -204,6 +206,18 @@ function makeBrandTexture(
     grad.addColorStop(0.5, '#ff8a3d');
     grad.addColorStop(1, '#e84830');
     drawSimpleIcon('mistral', grad, 0.66);
+  } else if (kind === 'meta') {
+    const grad = ctx.createLinearGradient(half - size * 0.34, half - size * 0.24, half + size * 0.34, half + size * 0.24);
+    grad.addColorStop(0, '#7dd3fc');
+    grad.addColorStop(0.5, '#2ea8ff');
+    grad.addColorStop(1, '#0467df');
+    drawSimpleIcon('meta', grad, 0.7);
+  } else if (kind === 'minimax') {
+    const grad = ctx.createLinearGradient(half - size * 0.3, half - size * 0.3, half + size * 0.3, half + size * 0.3);
+    grad.addColorStop(0, '#ff8fab');
+    grad.addColorStop(0.5, '#f2557a');
+    grad.addColorStop(1, '#d92658');
+    drawSimpleIcon('minimax', grad, 0.68);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -683,6 +697,8 @@ export function createScene(
     kimi: makeBrandTexture('kimi', 256, false),
     glm: makeBrandTexture('glm', 256, false),
     mistral: makeBrandTexture('mistral', 256, false),
+    meta: makeBrandTexture('meta', 256, false),
+    minimax: makeBrandTexture('minimax', 256, false),
   };
 
   // ---- 3D Helical Vortex layer (hidden in Cycle mode, unfurls smoothly in Helix mode)

@@ -16,6 +16,8 @@ const icons = {
   qwen: si.siQwen,
   kimi: si.siKimi,
   mistral: si.siMistralai,
+  meta: si.siMeta,
+  minimax: si.siMinimax,
   x: si.siX,
   anthropic: si.siAnthropic,
   google: si.siGoogle,

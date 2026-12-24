@@ -355,13 +355,15 @@ check(
   `view=${h1.view} elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`,
 );
 check(
-  'Dec 2026 shows all 9 active orbiting models and 3D labels on exact primary-source AA v5.1 scores',
-  h1.activeCount === 9 &&
-    h1.visibleModelLabels === 9 &&
+  'Dec 2026 shows all 11 active orbiting models and 3D labels on exact primary-source AA v5.1 scores',
+  h1.activeCount === 11 &&
+    h1.visibleModelLabels === 11 &&
     h1.byModel['Claude Opus 5.6'] === 65 &&
     h1.byModel['GPT-6.3 Astra'] === 61 &&
     h1.byModel['Gemini 4 Neon'] === 59 &&
+    h1.byModel['Muse Wonder Full'] === 46 &&
     h1.byModel['Kimi K3.2 Flash'] === 44 &&
+    h1.byModel['MiniMax-M4'] === 43 &&
     h1.byModel['DeepSeek-V4.1 Flash'] === 40 &&
     h1.byModel['Qwen4-Max'] === 39 &&
     h1.byModel['GLM-5.4'] === 37 &&
@@ -404,8 +406,8 @@ check(
   h1.sources.join(', '),
 );
 check(
-  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 9-lab legend, and 1x speed button',
-  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 9 && h1.speedText === '1x',
+  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 11-lab legend, and 1x speed button',
+  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 11 && h1.speedText === '1x',
   `views=${h1.viewCount} lens=${h1.lensCount} labs=${h1.legendCount} speed=${h1.speedText}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/10-helix-present.png` });
@@ -421,7 +423,7 @@ const tilted = await hPage.evaluate(() => ({
 }));
 check(
   'Tilting sideways to elev=0.28 reveals 3D helical wakes cleanly',
-  near(tilted.elev, 0.28, 0.03) && tilted.activeCount === 9,
+  near(tilted.elev, 0.28, 0.03) && tilted.activeCount === 11,
   `elev=${fmt(tilted.elev)}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/11-helix-tilted.png` });
@@ -473,13 +475,13 @@ const h2012 = await hPage.evaluate(() => ({
   stepCount: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/33, IDX 1.0, zero commercial labs yet)',
+  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/40, IDX 1.0, zero commercial labs yet)',
   h2012.activeCount === 0 &&
     h2012.cardModel === 'AlexNet' &&
     /Foundations/i.test(h2012.cardLab) &&
     /2012/.test(h2012.date) &&
     h2012.coreLabel.includes('1.0') &&
-    h2012.stepCount === '1/33',
+    h2012.stepCount === '1/40',
   `step=${h2012.stepCount} model=${h2012.cardModel} lab=${h2012.cardLab} date=${h2012.date} core=${h2012.coreLabel}`,
 );
 
@@ -512,8 +514,8 @@ check(
     costLens.mistralR < costLens.gptR - 40 &&
     costLens.subtitle === 'Closer to core = lower $/Intelligence (best value)' &&
     costLens.mistralMetric.includes('/ pt') &&
-    costLens.visibleLabels === 9,
-  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric})`,
+    costLens.visibleLabels === 10,
+  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
@@ -616,7 +618,7 @@ check(
   `elev=${fmt(backPresent.elev)}`,
 );
 
-// 7) Step with Prev / Next buttons (33 total milestones)
+// 7) Step with Prev / Next buttons (40 total milestones)
 await hPage.click('#helix-prev');
 await hPage.waitForTimeout(220);
 const stepped = await hPage.evaluate(() => ({
@@ -624,8 +626,8 @@ const stepped = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Prev button steps chronologically to Kimi K3.2 Flash (32/33)',
-  stepped.model.includes('Kimi K3.2 Flash') && stepped.count === '32/33',
+  'Prev button steps chronologically to Kimi K3.2 Flash (39/40)',
+  stepped.model.includes('Kimi K3.2 Flash') && stepped.count === '39/40',
   `${stepped.count}: ${stepped.model}`,
 );
 await hPage.click('#helix-next');
@@ -635,8 +637,8 @@ const steppedNext = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Next button steps forward to Claude Opus 5.6 (33/33)',
-  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '33/33',
+  'Next button steps forward to Claude Opus 5.6 (40/40)',
+  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '40/40',
   `${steppedNext.count}: ${steppedNext.model}`,
 );
 
@@ -842,7 +844,7 @@ check(
   const maxTop = Math.max(...mHelix.legendTops);
   check(
     'bottom legend stays single-row horizontally scrollable on 360x780',
-    mHelix.legendTops.length === 9 && maxTop - minTop <= 4,
+    mHelix.legendTops.length === 11 && maxTop - minTop <= 4,
     `tops=${minTop}..${maxTop} dockH=${fmt(mHelix.dockBox.h, 0)}px`,
   );
 }
@@ -866,9 +868,9 @@ check(
       l.bottom <= mHelix.dockBox.top + 2,
   );
   check(
-    'all 9 3D Helix labels visible with zero pairwise or Frontier Core overlaps at 360x780',
-    mHelix.modelLabels.length === 9 && lblHits.length === 0 && inSafeZone,
-    `visible=${mHelix.modelLabels.length}/9 hits=[${lblHits.join('; ')}] inSafeZone=${inSafeZone}`,
+    'all 11 3D Helix labels visible with zero pairwise or Frontier Core overlaps at 360x780',
+    mHelix.modelLabels.length === 11 && lblHits.length === 0 && inSafeZone,
+    `visible=${mHelix.modelLabels.length}/11 hits=[${lblHits.join('; ')}] inSafeZone=${inSafeZone}`,
   );
 }
 
