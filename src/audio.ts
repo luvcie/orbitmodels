@@ -19,7 +19,7 @@ type LiveNode = OscillatorNode | AudioBufferSourceNode;
 const MASTER = 0.52;
 const FADE_IN = 1.1;
 const FADE_TOGGLE = 0.28;
-const REVERB_SECONDS = 8.0;
+const REVERB_SECONDS = 5.5;
 
 interface ChordVoicing {
   root: number;

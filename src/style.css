@@ -55,6 +55,12 @@ button {
   isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
+  /* Deep-space abyssal nebula backdrop baked in CSS (0 WebGL full-screen fragment cost). */
+  background:
+    radial-gradient(62% 54% at 30% 42%, rgba(20, 46, 108, 0.24) 0%, transparent 72%),
+    radial-gradient(54% 48% at 72% 58%, rgba(18, 40, 96, 0.22) 0%, transparent 74%),
+    radial-gradient(40% 36% at 38% 52%, rgba(64, 36, 18, 0.11) 0%, transparent 70%),
+    #040710;
 }
 
 #scene {
@@ -361,20 +367,44 @@ button {
   color: rgba(226, 220, 255, 0.9);
 }
 
-/* ------------------------------------------------------------ red "You are here" map pin */
+/* ------------------------------------------------------------ draggable red "You are here" pin */
 .pin {
   position: absolute;
   top: 0;
   left: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 4px 6px;
   color: var(--pin);
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
   will-change: transform, opacity;
-  transform-origin: left center;
-  z-index: 4;
+  transform-origin: 13px 16px;
+  z-index: 7;
   filter: drop-shadow(0 2px 8px rgba(2, 4, 12, 0.95));
+  transition: filter 0.16s ease, color 0.16s ease;
+}
+
+.pin.is-docked {
+  top: auto;
+  left: auto;
+  right: var(--margin);
+  bottom: 12px;
+  transform: none !important;
+}
+
+.pin:hover {
+  color: #ff6052;
+  filter: drop-shadow(0 2px 12px rgba(232, 75, 60, 0.55));
+}
+
+.pin.is-dragging {
+  cursor: grabbing;
+  z-index: 12;
+  color: #ff6456;
+  filter: drop-shadow(0 6px 16px rgba(232, 75, 60, 0.65));
 }
 
 .pin-svg {
@@ -390,6 +420,11 @@ button {
   letter-spacing: 0.01em;
   color: #f07668;
   white-space: nowrap;
+}
+
+.pin:hover .pin-label,
+.pin.is-dragging .pin-label {
+  color: #ff9a8e;
 }
 
 /* ------------------------------------------------------------ hover tip */
@@ -546,8 +581,12 @@ button {
     font-size: 10.5px;
   }
 
+  .pin.is-docked {
+    bottom: 8px;
+  }
+
   .pin-label {
-    font-size: 10px;
+    font-size: 10.5px;
   }
 
   .footnote {

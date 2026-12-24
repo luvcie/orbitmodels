@@ -16,7 +16,6 @@ import {
   QWEN_MODELS,
   REVOLUTION_RADIUS,
   STATIONS,
-  YOU_ARE_HERE_POS,
   beltCurvePoint,
   beltMidPosition,
   beltPosition,
@@ -213,54 +212,72 @@ function makeSolarPanelTexture(): THREE.CanvasTexture {
 }
 
 // ---------------------------------------------------------------------------
-// 3D curved tube arc helper (clean anti-aliased orbital tracks + arrows)
+// Static orbital track builder: merges all curved tubes & arrowheads into ONE
+// single indexed BufferGeometry (1 WebGL draw call instead of 25).
 // ---------------------------------------------------------------------------
 
-function addCurvedArc(
-  parent: THREE.Object3D,
+interface TrackBuilder {
+  pos: number[];
+  col: number[];
+  idx: number[];
+}
+
+function appendGeometryColored(
+  tb: TrackBuilder,
+  geo: THREE.BufferGeometry,
+  colorHex: string,
+  alpha: number,
+  matrix?: THREE.Matrix4,
+) {
+  const pAttr = geo.getAttribute('position');
+  const iAttr = geo.getIndex();
+  const base = tb.pos.length / 3;
+  const c = new THREE.Color(colorHex);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pAttr.count; i++) {
+    v.fromBufferAttribute(pAttr, i);
+    if (matrix) v.applyMatrix4(matrix);
+    tb.pos.push(v.x, v.y, v.z);
+    tb.col.push(c.r, c.g, c.b, alpha);
+  }
+  if (iAttr) {
+    for (let i = 0; i < iAttr.count; i++) tb.idx.push(base + iAttr.getX(i));
+  } else {
+    for (let i = 0; i < pAttr.count; i++) tb.idx.push(base + i);
+  }
+  geo.dispose();
+}
+
+function addMergedArc(
+  tb: TrackBuilder,
   sample: (a: number) => THREE.Vector3,
   a0: number,
   a1: number,
   tubeRadius: number,
   color: string,
   opacity: number,
-  withArrowEnd = true,
   arrowSize = 1.6,
-): THREE.Mesh {
-  const steps = Math.max(24, Math.ceil(Math.abs(a1 - a0) * 28));
+) {
+  const steps = Math.max(20, Math.ceil(Math.abs(a1 - a0) * 24));
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    pts.push(sample(a0 + (a1 - a0) * t));
+    pts.push(sample(a0 + (a1 - a0) * (i / steps)));
   }
   const curve = new THREE.CatmullRomCurve3(pts);
-  const geo = new THREE.TubeGeometry(curve, steps, tubeRadius, 8, false);
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  parent.add(mesh);
+  appendGeometryColored(tb, new THREE.TubeGeometry(curve, steps, tubeRadius, 6, false), color, opacity);
 
-  if (withArrowEnd) {
-    const end = sample(a1);
-    const prev = sample(a1 - 0.04);
-    const dir = new THREE.Vector3().subVectors(end, prev).normalize();
-    const coneGeo = new THREE.ConeGeometry(arrowSize * 0.62, arrowSize * 1.9, 14);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: Math.min(1, opacity + 0.16),
-      depthWrite: false,
-    });
-    const cone = new THREE.Mesh(coneGeo, coneMat);
-    cone.position.copy(end);
-    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    parent.add(cone);
-  }
-  return mesh;
+  const end = sample(a1);
+  const prev = sample(a1 - 0.04);
+  const dir = new THREE.Vector3().subVectors(end, prev).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  const m = new THREE.Matrix4().compose(end, q, new THREE.Vector3(1, 1, 1));
+  appendGeometryColored(
+    tb,
+    new THREE.ConeGeometry(arrowSize * 0.62, arrowSize * 1.9, 10),
+    color,
+    Math.min(1, opacity + 0.16),
+    m,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +315,10 @@ export interface SceneHandle {
   time(): number;
   setTime(time: number): void;
   setStation(index: number | null): void;
+  /** Current 3D world position of the user-placed "You are here" pin, or null if docked bottom-right. */
+  pinWorld(): Vec3 | null;
+  /** Place the pin at a 3D world point, or pass null to return it to the bottom-right dock. */
+  setPinWorld(pos: Vec3 | null): void;
   debugStage(): StageDebug;
   qwenTagRects(): Array<{
     label: string;
@@ -317,6 +338,7 @@ export function createScene(
   canvas: HTMLCanvasElement,
   motion: MotionState,
   hooks: {
+    onBeforeFrame?: (now: number, simTime: number) => void;
     onHover: (id: BodyId | null) => void;
     onSelect: (id: BodyId | null) => void;
     onStation: (index: number) => void;
@@ -325,77 +347,26 @@ export function createScene(
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    alpha: false,
+    alpha: true,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#040710');
-  scene.fog = new THREE.FogExp2('#040710', 0.0012);
-
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 1, 3200);
 
-  // ---- Lighting
-  scene.add(new THREE.HemisphereLight('#a8c4ff', '#0b1020', 0.9));
-  const keyLight = new THREE.DirectionalLight('#e6efff', 1.65);
+  // ---- Lighting (only used by Grok satellite meshes)
+  scene.add(new THREE.HemisphereLight('#a8c4ff', '#0b1020', 0.95));
+  const keyLight = new THREE.DirectionalLight('#e6efff', 1.55);
   keyLight.position.set(-40, 120, 60);
   scene.add(keyLight);
-  const rimLight = new THREE.DirectionalLight('#f4b468', 0.55);
+  const rimLight = new THREE.DirectionalLight('#f4b468', 0.5);
   rimLight.position.set(110, 28, -90);
   scene.add(rimLight);
 
-  // ---- Deep-space abyssal sky dome (subtle cold indigo dust + faint amber warmth)
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      varying vec3 vDir;
-      float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-      float noise(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash(i), b = hash(i + vec3(1,0,0)), c = hash(i + vec3(0,1,0)), d = hash(i + vec3(1,1,0));
-        float e = hash(i + vec3(0,0,1)), g = hash(i + vec3(1,0,1)), h = hash(i + vec3(0,1,1)), k = hash(i + vec3(1,1,1));
-        return mix(mix(mix(a,b,f.x), mix(c,d,f.x), f.y), mix(mix(e,g,f.x), mix(h,k,f.x), f.y), f.z);
-      }
-      float fbm(vec3 p) {
-        float v = 0.0;
-        float a = 0.52;
-        for (int i = 0; i < 3; i++) {
-          v += a * noise(p);
-          p *= 2.05;
-          a *= 0.5;
-        }
-        return v;
-      }
-      void main() {
-        vec3 d = normalize(vDir);
-        float band = exp(-pow(d.x * 0.5 + d.z * 0.72 + 0.15, 2.0) * 3.8);
-        float n1 = fbm(d * 2.8 + vec3(0.0, uTime * 0.004, 0.0));
-        float n2 = fbm(d * 5.2 + vec3(3.2, -1.4, 0.8));
-        vec3 base = vec3(0.014, 0.022, 0.044);
-        vec3 abyssBlue = vec3(0.032, 0.072, 0.175) * pow(n1, 2.4) * (0.55 + 0.75 * band);
-        vec3 ember = vec3(0.075, 0.042, 0.020) * pow(n2, 3.6) * 0.45;
-        gl_FragColor = vec4(base + abyssBlue + ember, 1.0);
-      }
-    `,
-  });
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 18), skyMat);
-  scene.add(skyDome);
+  // Deep-space nebula wash is rendered in CSS on .app (0 WebGL fillrate cost).
 
   // ---- Per-star twinkling starfield (custom ShaderMaterial for realistic stars)
   const buildStarLayer = (count: number, minR: number, maxR: number, sizeScale: number, seed0: number) => {
@@ -463,12 +434,13 @@ export function createScene(
         varying vec3 vColor;
         varying float vTwinkle;
         void main() {
-          float d = length(gl_PointCoord - vec2(0.5));
-          if (d > 0.5) discard;
-          float core = exp(-d * d * 26.0);
-          float halo = exp(-d * d * 6.5) * 0.42;
-          float alpha = (core + halo) * vTwinkle;
-          gl_FragColor = vec4(vColor * (1.0 + core * 0.45), alpha);
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float r2 = dot(uv, uv);
+          if (r2 > 0.25) discard;
+          float f = 1.0 - r2 * 4.0;
+          float halo = f * f * 0.45;
+          float core = halo * f * f * 2.4;
+          gl_FragColor = vec4(vColor * (1.0 + core * 0.45), (core + halo) * vTwinkle);
         }
       `,
     });
@@ -511,9 +483,24 @@ export function createScene(
   coreGlow.scale.setScalar(28);
   coreGroup.add(coreGlow);
 
-  // ---- Orbital rings with faithful meme broken-arc flow & directional arrowheads
+  // ---- Orbital rings: ALL 11 curved tubes + 11 arrowheads merged into 1 draw call,
+  // and all 3 faint continuous guide rings merged into 1 LineSegments draw call.
   const tracksGroup = new THREE.Group();
   scene.add(tracksGroup);
+  const trackBuilder: TrackBuilder = { pos: [], col: [], idx: [] };
+  const guideVerts: number[] = [];
+  const guideColors: number[] = [];
+
+  const pushGuideLoop = (sample: (a: number) => THREE.Vector3, segs: number, colorHex: string) => {
+    const c = new THREE.Color(colorHex);
+    let prev = sample(0);
+    for (let i = 1; i <= segs; i++) {
+      const next = sample((i / segs) * TAU);
+      guideVerts.push(prev.x, prev.y, prev.z, next.x, next.y, next.z);
+      guideColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      prev = next;
+    }
+  };
 
   // 1) Inner Rotation Ring (4 clockwise curved arcs connecting N -> E -> S -> W)
   const rotSample = (a: number) => {
@@ -527,18 +514,9 @@ export function createScene(
     [Math.PI + 0.34, Math.PI * 1.5 - 0.34],
   ];
   for (const [a0, a1] of rotArcs) {
-    addCurvedArc(tracksGroup, rotSample, a0, a1, 0.26, '#d6cfbe', 0.52, true, 1.35);
+    addMergedArc(trackBuilder, rotSample, a0, a1, 0.26, '#d6cfbe', 0.52, 1.35);
   }
-  // Faint continuous ghost guide circle under the 4 arcs
-  {
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 128; i++) pts.push(rotSample((i / 128) * TAU));
-    const guide = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: '#9ca8c4', transparent: true, opacity: 0.14, depthWrite: false }),
-    );
-    tracksGroup.add(guide);
-  }
+  pushGuideLoop(rotSample, 96, '#9ca8c4');
 
   // 2) Middle Revolution Ring (4 clockwise curved arcs leaving clean space for text)
   const revSample = (a: number) => {
@@ -552,17 +530,9 @@ export function createScene(
     [Math.PI + 0.26, Math.PI * 1.5 - 0.38],
   ];
   for (const [a0, a1] of revArcs) {
-    addCurvedArc(tracksGroup, revSample, a0, a1, 0.34, '#b8c8ec', 0.56, true, 1.75);
+    addMergedArc(trackBuilder, revSample, a0, a1, 0.34, '#b8c8ec', 0.56, 1.75);
   }
-  {
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 160; i++) pts.push(revSample((i / 160) * TAU));
-    const guide = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: '#8ba4da', transparent: true, opacity: 0.13, depthWrite: false }),
-    );
-    tracksGroup.add(guide);
-  }
+  pushGuideLoop(revSample, 128, '#8ba4da');
 
   // 3) Outer Eccentric DeepSeek Comet Orbit (sweeping blue-silver arcs enclosing everything)
   const dsSample = (a: number) => {
@@ -570,21 +540,41 @@ export function createScene(
     return new THREE.Vector3(p.x, p.y, p.z);
   };
   const dsArcs: Array<[number, number]> = [
-    [-1.64, -0.22], // top-left -> far-right (above Grok)
-    [0.24, Math.PI / 2 + 0.12], // far-right -> bottom (below Qwen belt)
-    [Math.PI / 2 + 0.18, TAU - 2.38], // bottom -> left -> top-left
+    [-1.64, -0.22],
+    [0.24, Math.PI / 2 + 0.12],
+    [Math.PI / 2 + 0.18, TAU - 2.38],
   ];
   for (const [a0, a1] of dsArcs) {
-    addCurvedArc(tracksGroup, dsSample, a0, a1, 0.44, '#79a6ff', 0.62, true, 2.25);
+    addMergedArc(trackBuilder, dsSample, a0, a1, 0.44, '#79a6ff', 0.62, 2.25);
   }
+  pushGuideLoop(dsSample, 160, '#5f8ff0');
+
   {
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 200; i++) pts.push(dsSample((i / 200) * TAU));
-    const guide = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: '#5f8ff0', transparent: true, opacity: 0.14, depthWrite: false }),
+    const mergedGeo = new THREE.BufferGeometry();
+    mergedGeo.setAttribute('position', new THREE.Float32BufferAttribute(trackBuilder.pos, 3));
+    mergedGeo.setAttribute('color', new THREE.Float32BufferAttribute(trackBuilder.col, 4));
+    mergedGeo.setIndex(trackBuilder.idx);
+    const mergedMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+    });
+    tracksGroup.add(new THREE.Mesh(mergedGeo, mergedMat));
+
+    const guideGeo = new THREE.BufferGeometry();
+    guideGeo.setAttribute('position', new THREE.Float32BufferAttribute(guideVerts, 3));
+    guideGeo.setAttribute('color', new THREE.Float32BufferAttribute(guideColors, 3));
+    tracksGroup.add(
+      new THREE.LineSegments(
+        guideGeo,
+        new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+        }),
+      ),
     );
-    tracksGroup.add(guide);
   }
 
   // (Asteroid belt uses 260 rocky asteroids + 240 stardust motes for an organic cosmic stream.)
@@ -758,68 +748,101 @@ export function createScene(
     qwenSprites.push(sp);
   }
 
-  // 260 faceted 3D asteroids streaming continuously along the entire curved diagonal belt!
+  // 260 faceted 3D asteroids animated 100% on the GPU via custom InstancedBufferAttributes
+  // (0 CPU loops, 0 matrix uploads, 0 heap allocations per frame).
   const rockCount = 260;
-  const rockGeo = new THREE.DodecahedronGeometry(0.68, 0);
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: '#9b96c8',
-    roughness: 0.84,
-    metalness: 0.18,
-    flatShading: true,
-  });
-  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-  rocks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const baseRockGeo = new THREE.DodecahedronGeometry(0.68, 0).toNonIndexed();
+  baseRockGeo.computeVertexNormals();
+  const rockGeo = new THREE.InstancedBufferGeometry();
+  rockGeo.setAttribute('position', baseRockGeo.getAttribute('position'));
+  rockGeo.setAttribute('normal', baseRockGeo.getAttribute('normal'));
 
-  const rockData: Array<{
-    u0: number;
-    across: number;
-    yOff: number;
-    speed: number;
-    sx: number;
-    sy: number;
-    sz: number;
-    rx: number;
-    ry: number;
-    rz: number;
-    phase: number;
-  }> = [];
+  const aBelt = new Float32Array(rockCount * 4); // u0, across, yOff, speed
+  const aSpin = new Float32Array(rockCount * 4); // rx, ry, rz, phase
+  const aScale = new Float32Array(rockCount * 3); // sx, sy, sz
+  const aCol = new Float32Array(rockCount * 3); // r, g, b
   let rSeed = 2026;
   const rrnd = () => {
     rSeed = (rSeed * 1664525 + 1013904223) >>> 0;
     return rSeed / 4294967296;
   };
-  const rockColor = new THREE.Color();
   for (let i = 0; i < rockCount; i++) {
-    const u0 = rrnd();
-    // Spread smoothly across a belt width of ~14 world units (denser near spine)
-    const across = (rrnd() + rrnd() - 1) * 9.5;
-    const yOff = (rrnd() - 0.5) * 4.4;
     const baseS = 0.28 + Math.pow(rrnd(), 1.8) * 1.15;
-    rockData.push({
-      u0,
-      across,
-      yOff,
-      speed: 0.008 + rrnd() * 0.011,
-      sx: baseS * (0.75 + rrnd() * 0.55),
-      sy: baseS * (0.65 + rrnd() * 0.5),
-      sz: baseS * (0.75 + rrnd() * 0.55),
-      rx: (rrnd() - 0.5) * 1.4,
-      ry: (rrnd() - 0.5) * 1.4,
-      rz: (rrnd() - 0.5) * 1.4,
-      phase: rrnd() * TAU,
-    });
-    // Natural rocky mineral tint: basalt charcoal-slate with subtle Qwen amethyst highlights
+    aBelt[i * 4] = rrnd();
+    aBelt[i * 4 + 1] = (rrnd() + rrnd() - 1) * 9.5;
+    aBelt[i * 4 + 2] = (rrnd() - 0.5) * 4.4;
+    aBelt[i * 4 + 3] = 0.008 + rrnd() * 0.011;
+    aSpin[i * 4] = (rrnd() - 0.5) * 1.4;
+    aSpin[i * 4 + 1] = (rrnd() - 0.5) * 1.4;
+    aSpin[i * 4 + 2] = (rrnd() - 0.5) * 1.4;
+    aSpin[i * 4 + 3] = rrnd() * TAU;
+    aScale[i * 3] = baseS * (0.75 + rrnd() * 0.55);
+    aScale[i * 3 + 1] = baseS * (0.65 + rrnd() * 0.5);
+    aScale[i * 3 + 2] = baseS * (0.75 + rrnd() * 0.55);
     const mix = rrnd();
-    rockColor.setRGB(
-      0.42 + mix * 0.22,
-      0.40 + mix * 0.16,
-      0.52 + mix * 0.34,
-    );
-    rocks.setColorAt(i, rockColor);
+    aCol[i * 3] = 0.44 + mix * 0.24;
+    aCol[i * 3 + 1] = 0.42 + mix * 0.18;
+    aCol[i * 3 + 2] = 0.56 + mix * 0.36;
   }
-  if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+  rockGeo.setAttribute('aBelt', new THREE.InstancedBufferAttribute(aBelt, 4));
+  rockGeo.setAttribute('aSpin', new THREE.InstancedBufferAttribute(aSpin, 4));
+  rockGeo.setAttribute('aScale', new THREE.InstancedBufferAttribute(aScale, 3));
+  rockGeo.setAttribute('aCol', new THREE.InstancedBufferAttribute(aCol, 3));
+  rockGeo.instanceCount = rockCount;
+
+  const rockMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      attribute vec4 aBelt;
+      attribute vec4 aSpin;
+      attribute vec3 aScale;
+      attribute vec3 aCol;
+      uniform float uTime;
+      varying vec3 vColor;
+      mat3 rotXYZ(vec3 r) {
+        vec3 c = cos(r), s = sin(r);
+        return mat3(
+          c.y*c.z, -c.y*s.z, s.y,
+          c.x*s.z + s.x*s.y*c.z, c.x*c.z - s.x*s.y*s.z, -s.x*c.y,
+          s.x*s.z - c.x*s.y*c.z, s.x*c.z + c.x*s.y*s.z, c.x*c.y
+        );
+      }
+      void main() {
+        float u = mod(aBelt.x + uTime * aBelt.w, 1.08) - 0.04;
+        float t = clamp(u, -0.08, 1.08);
+        float mt = 1.0 - t;
+        vec2 p0 = vec2(22.0, 65.0);
+        vec2 p1 = vec2(72.0, 27.0);
+        vec2 p2 = vec2(114.0, -23.0);
+        vec2 spine = mt * mt * p0 + 2.0 * mt * t * p1 + t * t * p2;
+        vec2 tang = normalize(2.0 * mt * (p1 - p0) + 2.0 * t * (p2 - p1));
+        vec2 norm2 = vec2(-tang.y, tang.x);
+        float edgeFade = min(1.0, min((u + 0.04) * 9.0, (1.04 - u) * 9.0));
+        float sway = sin(uTime * 0.5 + aSpin.w) * 0.7;
+        vec3 center = vec3(
+          spine.x + norm2.x * (aBelt.y + sway),
+          1.2 + aBelt.z + cos(uTime * 0.4 + aSpin.w) * 0.45,
+          spine.y + norm2.y * (aBelt.y + sway)
+        );
+        mat3 R = rotXYZ(vec3(uTime * aSpin.x + aSpin.w, uTime * aSpin.y, uTime * aSpin.z));
+        vec3 localPos = R * (position * aScale * edgeFade);
+        vec3 n = normalize(R * normal);
+        float ndl = max(0.0, dot(n, normalize(vec3(-0.35, 0.85, 0.4))));
+        float rim = max(0.0, dot(n, normalize(vec3(0.7, 0.25, -0.65)))) * 0.35;
+        vColor = aCol * (0.42 + ndl * 0.85 + rim);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(center + localPos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        gl_FragColor = vec4(vColor, 1.0);
+      }
+    `,
+  });
+  const rocks = new THREE.Mesh(rockGeo, rockMat);
+  rocks.frustumCulled = false;
   scene.add(rocks);
-  const dummy = new THREE.Object3D();
 
   // Belt stardust motes
   const beltDustCount = 240;
@@ -949,9 +972,168 @@ export function createScene(
   const railEl = document.getElementById('phase-rail')!;
   const pinEl = document.getElementById('pin')!;
 
-  // Red "You are here" teardrop map pin (matches the meme!)
+  // Red "You are here" teardrop map pin: starts docked at bottom-right so the
+  // user can drag it anywhere onto the 3D orbital plane (persisted in URL hash
+  // and localStorage; drag back to bottom-right or double-click to return).
+  pinEl.className = 'pin is-docked';
+  pinEl.removeAttribute('aria-hidden');
+  pinEl.title = 'Drag onto the map to mark where we are (double-click to reset)';
   pinEl.innerHTML =
     '<svg class="pin-svg" viewBox="0 0 20 26" aria-hidden="true"><path d="M10 0C4.48 0 0 4.48 0 10c0 6.8 10 16 10 16s10-9.2 10-16C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg><span class="pin-label">You are here</span>';
+
+  // Subtle 3D crimson drop-target ring visible on the orbital plane while dragging the pin.
+  const dropRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.4, 3.4, 36),
+    new THREE.MeshBasicMaterial({
+      color: '#ff5d4f',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  dropRing.rotation.x = -Math.PI / 2;
+  dropRing.visible = false;
+  scene.add(dropRing);
+
+  const PIN_STORAGE_KEY = 'orbitmodels.pin.v1';
+  const raycaster = new THREE.Raycaster();
+  const orbitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.0);
+  const rayNdc = new THREE.Vector2();
+  const rayHit = new THREE.Vector3();
+
+  const parsePinCoords = (raw: string | null): Vec3 | null => {
+    if (!raw) return null;
+    const m = raw.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (!m) return null;
+    const x = parseFloat(m[1]);
+    const z = parseFloat(m[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    return { x: clampN(x, -190, 210), y: 2.0, z: clampN(z, -140, 140) };
+  };
+
+  const loadInitialPin = (): Vec3 | null => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#pin=')) {
+      const parsed = parsePinCoords(hash.slice(5));
+      if (parsed) return parsed;
+    }
+    try {
+      return parsePinCoords(window.localStorage.getItem(PIN_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  };
+
+  let pinWorldPos: Vec3 | null = loadInitialPin();
+  let pinDrag: { pointerId: number; x: number; y: number; moved: number } | null = null;
+
+  const persistPin = (pos: Vec3 | null) => {
+    try {
+      if (pos) {
+        const val = `${pos.x.toFixed(1)},${pos.z.toFixed(1)}`;
+        window.localStorage.setItem(PIN_STORAGE_KEY, val);
+        window.history.replaceState(null, '', `#pin=${val}`);
+      } else {
+        window.localStorage.removeItem(PIN_STORAGE_KEY);
+        if (window.location.hash.startsWith('#pin=')) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+      }
+    } catch {
+      /* storage/history optional */
+    }
+  };
+
+  const syncPinClasses = () => {
+    const dragging = pinDrag !== null;
+    const docked = !dragging && pinWorldPos === null;
+    pinEl.classList.toggle('is-docked', docked);
+    pinEl.classList.toggle('is-placed', !dragging && pinWorldPos !== null);
+    pinEl.classList.toggle('is-dragging', dragging);
+    if (docked) {
+      delete pinEl.dataset._tf;
+      delete pinEl.dataset._op;
+      pinEl.style.transform = '';
+      pinEl.style.opacity = '1';
+    }
+  };
+
+  const screenToOrbitPlane = (clientX: number, clientY: number): Vec3 | null => {
+    rayNdc.set(((clientX - canvasLeft) / canvasW) * 2 - 1, -((clientY - canvasTop) / canvasH) * 2 + 1);
+    raycaster.setFromCamera(rayNdc, camera);
+    if (!raycaster.ray.intersectPlane(orbitPlane, rayHit)) return null;
+    return {
+      x: clampN(rayHit.x, -190, 210),
+      y: 2.0,
+      z: clampN(rayHit.z, -140, 140),
+    };
+  };
+
+  const isInDockZone = (clientX: number, clientY: number) =>
+    clientX > width - 165 && clientY > height - 74;
+
+  const setPinWorld = (pos: Vec3 | null) => {
+    pinWorldPos = pos ? { x: clampN(pos.x, -190, 210), y: 2.0, z: clampN(pos.z, -140, 140) } : null;
+    persistPin(pinWorldPos);
+    syncPinClasses();
+  };
+
+  const onPinDown = (ev: PointerEvent) => {
+    if (ev.pointerType !== 'touch' && ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    pinDrag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: 0 };
+    try {
+      pinEl.setPointerCapture(ev.pointerId);
+    } catch {
+      /* best-effort capture */
+    }
+    syncPinClasses();
+  };
+
+  const onPinMove = (ev: PointerEvent) => {
+    if (!pinDrag || ev.pointerId !== pinDrag.pointerId) return;
+    ev.stopPropagation();
+    pinDrag.moved += Math.hypot(ev.clientX - pinDrag.x, ev.clientY - pinDrag.y);
+    pinDrag.x = ev.clientX;
+    pinDrag.y = ev.clientY;
+  };
+
+  const onPinUp = (ev: PointerEvent) => {
+    if (!pinDrag || ev.pointerId !== pinDrag.pointerId) return;
+    ev.stopPropagation();
+    const { x, y, moved } = pinDrag;
+    pinDrag = null;
+    dropRing.visible = false;
+    try {
+      pinEl.releasePointerCapture(ev.pointerId);
+    } catch {
+      /* already released */
+    }
+    if (moved > 4) {
+      if (isInDockZone(x, y)) {
+        setPinWorld(null);
+      } else {
+        const hit = screenToOrbitPlane(x, y);
+        if (hit) setPinWorld(hit);
+      }
+    }
+    syncPinClasses();
+  };
+
+  const onPinDblClick = (ev: MouseEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (pinWorldPos !== null) setPinWorld(null);
+  };
+
+  pinEl.addEventListener('pointerdown', onPinDown);
+  pinEl.addEventListener('pointermove', onPinMove);
+  pinEl.addEventListener('pointerup', onPinUp);
+  pinEl.addEventListener('pointercancel', onPinUp);
+  pinEl.addEventListener('dblclick', onPinDblClick);
+  syncPinClasses();
 
   // Station captions (all 10 meme captions)
   const captions = STATIONS.map((st, i) => {
@@ -1082,6 +1264,10 @@ export function createScene(
 
   let width = 1;
   let height = 1;
+  let canvasLeft = 0;
+  let canvasTop = 0;
+  let canvasW = 1;
+  let canvasH = 1;
   let narrow = false;
   let stage = { x: 0, y: 0, halfW: 1, halfH: 1 };
   let captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
@@ -1139,6 +1325,11 @@ export function createScene(
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    const cr = canvas.getBoundingClientRect();
+    canvasLeft = cr.left;
+    canvasTop = cr.top;
+    canvasW = cr.width || width;
+    canvasH = cr.height || height;
     measureUi();
   };
   resize();
@@ -1161,15 +1352,14 @@ export function createScene(
   };
 
   const pick = (clientX: number, clientY: number): BodyId | null => {
-    const rect = canvas.getBoundingClientRect();
     const focal = focalPx();
     let best: BodyId | null = null;
     let bestScore = Infinity;
     for (const [id, p] of bodyPositions) {
       tmpW.set(p.x, p.y, p.z).project(camera);
       if (tmpW.z > 1 || tmpW.z < -1) continue;
-      const sx = (tmpW.x * 0.5 + 0.5) * rect.width + rect.left;
-      const sy = (-tmpW.y * 0.5 + 0.5) * rect.height + rect.top;
+      const sx = (tmpW.x * 0.5 + 0.5) * canvasW + canvasLeft;
+      const sy = (-tmpW.y * 0.5 + 0.5) * canvasH + canvasTop;
       const dCam = camera.position.distanceTo(tmpV.set(p.x, p.y, p.z));
       const iconR = (BODY_PICK_RADIUS[id] * 0.5 * focal) / Math.max(1, dCam);
       const tol = clampN(iconR * 1.35, 20, 74);
@@ -1227,6 +1417,8 @@ export function createScene(
     last = now;
     if (!motion.paused) time += dt * (motion.reduced ? 0.3 : 1);
 
+    hooks.onBeforeFrame?.(now, time);
+
     const activeIdx = pinStation ?? phaseIndex(time);
     applyActiveStation(activeIdx);
 
@@ -1245,14 +1437,10 @@ export function createScene(
     camera.lookAt(pose.lx, pose.ly, pose.lz);
     camera.updateMatrixWorld();
 
-    if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.density = 0.24 / pose.dist;
-    }
-
-    // ---- Sky & twinkling stars
-    skyMat.uniforms.uTime.value = time;
+    // ---- Twinkling stars & GPU asteroid belt clock
     starFar.mat.uniforms.uTime.value = time;
     starMid.mat.uniforms.uTime.value = time;
+    rockMat.uniforms.uTime.value = time;
     starFar.points.rotation.y = time * 0.0022;
     starMid.points.rotation.y = -time * 0.004;
 
@@ -1300,21 +1488,27 @@ export function createScene(
     dsTrailDust.geo.attributes.position.needsUpdate = true;
 
     // Update the 3 iconic curved blue speed streaks trailing behind DeepSeek
-    for (const sk of dsStreaks) {
-      for (let i = 0; i < sk.segs; i++) {
-        const p = outerPosition(time - i * 0.28);
-        const pNext = outerPosition(time - i * 0.28 - 0.12);
-        const tx = p.x - pNext.x;
-        const tz = p.z - pNext.z;
-        const len = Math.hypot(tx, tz) || 1;
-        const nx = -tz / len;
-        const nz = tx / len;
-        const spread = sk.offset * (1 + (i / sk.segs) * 0.75);
+    // Sample the trail spine once (29 points) instead of 2*3*28 = 168 redundant calls.
+    const streakSegs = dsStreaks[0].segs;
+    for (let i = 0; i < streakSegs; i++) {
+      const p = outerPosition(time - i * 0.28);
+      const pNext = outerPosition(time - i * 0.28 - 0.12);
+      const tx = p.x - pNext.x;
+      const tz = p.z - pNext.z;
+      const len = Math.hypot(tx, tz) || 1;
+      const nx = -tz / len;
+      const nz = tx / len;
+      const tSpread = 1 + (i / streakSegs) * 0.75;
+      for (let s = 0; s < dsStreaks.length; s++) {
+        const sk = dsStreaks[s];
+        const spread = sk.offset * tSpread;
         sk.arr[i * 3] = p.x + nx * spread;
         sk.arr[i * 3 + 1] = p.y - 0.1;
         sk.arr[i * 3 + 2] = p.z + nz * spread;
       }
-      sk.geo.attributes.position.needsUpdate = true;
+    }
+    for (let s = 0; s < dsStreaks.length; s++) {
+      dsStreaks[s].geo.attributes.position.needsUpdate = true;
     }
 
     // ---- Gemini live orbiter (dynamically brightens on launch, dims when ignored!)
@@ -1378,7 +1572,7 @@ export function createScene(
       }
     }
 
-    // ---- Qwen Asteroid Belt (7 icons + 260 streaming 3D asteroids)
+    // ---- Qwen Asteroid Belt (7 icons; 260 3D asteroids animate 100% on GPU via rockMat uTime)
     for (let i = 0; i < QWEN_COUNT; i++) {
       const qp = qwenPosition(i, time);
       qwenSprites[i].position.set(qp.x, qp.y, qp.z);
@@ -1386,25 +1580,6 @@ export function createScene(
       if (i === 3) bodyPositions.set('qwen', qp);
     }
     bodyPositions.set('asteroid', beltMidPosition(time));
-
-    for (let i = 0; i < rockCount; i++) {
-      const rd = rockData[i];
-      const u = ((rd.u0 + time * rd.speed) % 1.08) - 0.04;
-      const pt = beltCurvePoint(u);
-      const sway = Math.sin(time * 0.5 + rd.phase) * 0.7;
-      dummy.position.set(
-        pt.x + pt.nx * (rd.across + sway),
-        1.2 + rd.yOff + Math.cos(time * 0.4 + rd.phase) * 0.45,
-        pt.z + pt.nz * (rd.across + sway),
-      );
-      dummy.rotation.set(time * rd.rx + rd.phase, time * rd.ry, time * rd.rz);
-      // Taper gently at the two ends of the belt so asteroids fade into space smoothly
-      const edgeFade = Math.min(1, Math.min((u + 0.04) * 9, (1.04 - u) * 9));
-      dummy.scale.set(rd.sx * edgeFade, rd.sy * edgeFade, rd.sz * edgeFade);
-      dummy.updateMatrix();
-      rocks.setMatrixAt(i, dummy.matrix);
-    }
-    rocks.instanceMatrix.needsUpdate = true;
 
     // ---- Grok Observation Satellite (station-keeping + tracking dish + radar ping)
     const satPos = satellitePosition(time);
@@ -1433,22 +1608,48 @@ export function createScene(
 
     // -----------------------------------------------------------------------
     // Place all 3D-anchored DOM captions, pin, and labels via GPU transforms
+    // (dirty-checked so stationary labels skip redundant DOM style writes)
     // -----------------------------------------------------------------------
+    const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
+      if (el.dataset._tf !== xform) {
+        el.dataset._tf = xform;
+        el.style.transform = xform;
+      }
+      if (el.dataset._op !== op) {
+        el.dataset._op = op;
+        el.style.opacity = op;
+      }
+    };
 
-    // 1) Red "You are here" pin (sits cleanly on Rotation's top-right arc)
-    {
-      const pinPos =
-        pinStation !== null
-          ? {
-              x: STATIONS[pinStation].textPos.x,
-              y: 2.4,
-              z: STATIONS[pinStation].textPos.z - 8.5,
-            }
-          : YOU_ARE_HERE_POS;
-      const proj = project3D(pinPos, pose.homeDist);
+    // 1) Draggable red "You are here" pin (bottom-right dock, dragging, or anchored in 3D space)
+    if (pinDrag) {
+      const hoverHit = isInDockZone(pinDrag.x, pinDrag.y)
+        ? null
+        : screenToOrbitPlane(pinDrag.x, pinDrag.y);
+      if (hoverHit) {
+        dropRing.visible = true;
+        dropRing.position.set(hoverHit.x, 1.8, hoverHit.z);
+        const pulse = 0.92 + 0.14 * Math.sin(time * 8);
+        dropRing.scale.setScalar(pulse);
+      } else {
+        dropRing.visible = false;
+      }
+      setLayerStyle(
+        pinEl,
+        `translate3d(${pinDrag.x.toFixed(1)}px, ${pinDrag.y.toFixed(1)}px, 0) translate(-13px, -22px) scale(1.12)`,
+        '1',
+      );
+    } else if (pinWorldPos) {
+      dropRing.visible = false;
+      const proj = project3D(pinWorldPos, pose.homeDist);
       const bob = motion.reduced ? 0 : Math.sin(time * 2.4) * 2.2;
-      pinEl.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${(proj.sy + bob).toFixed(1)}px, 0) translate(-16%, -75%) scale(${proj.scale.toFixed(3)})`;
-      pinEl.style.opacity = proj.onScreen ? '1' : '0';
+      setLayerStyle(
+        pinEl,
+        `translate3d(${proj.sx.toFixed(1)}px, ${(proj.sy + bob).toFixed(1)}px, 0) translate(-13px, -20px) scale(${proj.scale.toFixed(3)})`,
+        proj.onScreen ? '1' : '0',
+      );
+    } else {
+      dropRing.visible = false;
     }
 
     // 2) Station captions (desktop: all 10 anchored in 3D space; narrow: bottom readout)
@@ -1458,8 +1659,11 @@ export function createScene(
         const prox = stationProximity(c.st, time);
         const pinned = pinStation === c.i;
         c.el.classList.toggle('is-lit', prox > 0.48 || pinned);
-        c.el.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`;
-        c.el.style.opacity = proj.onScreen ? '1' : '0';
+        setLayerStyle(
+          c.el,
+          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`,
+          proj.onScreen ? '1' : '0',
+        );
       }
     }
 
@@ -1469,8 +1673,11 @@ export function createScene(
       const s = proj.scale * (wl.baseScale ?? 1);
       // Slight tilt for "Revolution" along the upper-left arc (matches meme!)
       const rot = wl.id === 'plate-revolution' && Math.abs(motion.yaw) < 0.45 ? ' rotate(-33deg)' : '';
-      wl.el.style.transform = `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${s.toFixed(3)})${rot}`;
-      wl.el.style.opacity = proj.onScreen ? '1' : '0';
+      setLayerStyle(
+        wl.el,
+        `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${s.toFixed(3)})${rot}`,
+        proj.onScreen ? '1' : '0',
+      );
     }
 
     // Keep unused references clean
@@ -1528,6 +1735,11 @@ export function createScene(
       window.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('click', onClick);
+      pinEl.removeEventListener('pointerdown', onPinDown);
+      pinEl.removeEventListener('pointermove', onPinMove);
+      pinEl.removeEventListener('pointerup', onPinUp);
+      pinEl.removeEventListener('pointercancel', onPinUp);
+      pinEl.removeEventListener('dblclick', onPinDblClick);
       renderer.dispose();
     },
     hoveredBody: () => hoveredId,
@@ -1580,6 +1792,8 @@ export function createScene(
       pinStation = index;
       applyActiveStation(index ?? phaseIndex(time));
     },
+    pinWorld: () => (pinWorldPos ? { ...pinWorldPos } : null),
+    setPinWorld,
     qwenTagRects: () =>
       qwenTagEntries.map((t) => {
         const b = t.el.getBoundingClientRect();

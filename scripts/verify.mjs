@@ -154,11 +154,40 @@ check(
   ['0.5B', '7B', '32B', '72B', '110B', '235B', '397B'].every((t) => s.qwenTags.some((q) => q.visible && q.label === t)),
   s.qwenTags.map((q) => q.label).join(', '),
 );
-check('You are here red pin visible', s.pinText === 'You are here' && s.pinRect.w > 40, s.pinText);
+check('You are here red pin starts docked bottom-right', s.pinText === 'You are here' && s.pinRect.right > s.w - 180 && s.pinRect.bottom > s.h - 60, `pos ${fmt(s.pinRect.left, 0)},${fmt(s.pinRect.top, 0)}`);
 check('outer ring fits inside viewport', s.ring.left >= 0 && s.ring.right <= s.w && s.ring.top >= 0 && s.ring.bottom <= s.h, `${fmt(s.ring.left, 0)}..${fmt(s.ring.right, 0)}`);
 const homeHits = checkTextOverlaps(s);
 check('zero text overlaps at home (1440x900)', homeHits.length === 0, homeHits.join('; '));
 await page.screenshot({ path: `${SHOTS}/01-home.png` });
+
+// ---- Draggable "You are here" pin (bottom-right -> 3D diagram -> orbits in 3D -> double-click resets)
+group('Draggable You are here pin');
+{
+  const beforeYaw = s.yaw;
+  const px = (s.pinRect.left + s.pinRect.right) / 2;
+  const py = (s.pinRect.top + s.pinRect.bottom) / 2;
+  await page.mouse.move(px, py);
+  await page.mouse.down();
+  await page.mouse.move(540, 380, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const placed = await page.evaluate(() => ({
+    world: window.__orbit.scene.pinWorld(),
+    hash: location.hash,
+    yaw: window.__orbit.motion.yaw,
+    rect: document.getElementById('pin').getBoundingClientRect(),
+  }));
+  check('dragging pin places it in 3D space without orbiting camera', !!placed.world && near(placed.yaw, beforeYaw, 0.001), placed.world ? `${fmt(placed.world.x, 1)},${fmt(placed.world.z, 1)}` : 'null');
+  check('placed pin persists in URL hash', placed.hash.startsWith('#pin='), placed.hash);
+  // Double-click pin returns it to bottom-right dock
+  await page.mouse.dblclick(placed.rect.left + placed.rect.width / 2, placed.rect.top + placed.rect.height / 2);
+  await page.waitForTimeout(200);
+  const redocked = await page.evaluate(() => ({
+    world: window.__orbit.scene.pinWorld(),
+    hash: location.hash,
+  }));
+  check('double-clicking placed pin returns it to bottom-right dock', redocked.world === null && redocked.hash === '', `world=${redocked.world} hash=${redocked.hash}`);
+}
 
 // ---- Hover tooltip & click
 group('Hover & Click interaction');

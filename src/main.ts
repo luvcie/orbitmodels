@@ -64,8 +64,20 @@ function pinPhase(index: number) {
   scene.setStation(index);
 }
 
+const orbit = createOrbit(motion);
+
 // ------------------------------------------------------------ scene
 const scene = createScene(canvas, motion, {
+  onBeforeFrame(now, simTime) {
+    orbit.step(now);
+    const pinned = frozenPhase && lastPhase >= 0 ? lastPhase : null;
+    const idx = pinned ?? phaseIndex(simTime);
+    if (idx !== lastPhase || pinned !== pinnedNow) {
+      lastPhase = idx;
+      pinnedNow = pinned;
+      scene.setStation(pinned);
+    }
+  },
   onHover(id) {
     setHoverState(id);
   },
@@ -96,8 +108,6 @@ const scene = createScene(canvas, motion, {
   },
 });
 
-const orbit = createOrbit(motion);
-
 window.addEventListener(
   'pointermove',
   (ev) => {
@@ -107,18 +117,6 @@ window.addEventListener(
   },
   { passive: true },
 );
-
-// ------------------------------------------------------------ phase tracking
-function tickPhase() {
-  const pinned = frozenPhase && lastPhase >= 0 ? lastPhase : null;
-  const idx = pinned ?? phaseIndex(scene.time());
-  if (idx !== lastPhase || pinned !== pinnedNow) {
-    lastPhase = idx;
-    pinnedNow = pinned;
-    scene.setStation(pinned);
-  }
-  window.requestAnimationFrame(tickPhase);
-}
 
 // ------------------------------------------------------------ playback switches
 function syncSoundUi() {
@@ -159,7 +157,6 @@ window.addEventListener('keydown', (ev) => {
 // ------------------------------------------------------------ boot
 syncSoundUi();
 syncPauseUi();
-window.requestAnimationFrame(tickPhase);
 
 (window as unknown as { __orbit?: unknown }).__orbit = {
   motion,

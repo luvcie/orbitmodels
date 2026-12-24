@@ -13,6 +13,8 @@ import {
 export interface OrbitController {
   /** Ease (or snap, for reduced motion / instant) back to the home view. */
   reset(instant?: boolean): void;
+  /** Advance inertia / zoom / pan easing by one frame (called by scene's single rAF). */
+  step(now: number): void;
   dispose(): void;
 }
 
@@ -100,7 +102,7 @@ export function createOrbit(motion: MotionState): OrbitController {
   // one must still move the camera, so only real chrome (Pause / Sound) blocks
   // the pointer. A click after a real drag is swallowed below.
   const isUi = (target: EventTarget | null): boolean =>
-    target instanceof Element && !!target.closest('.controls, a');
+    target instanceof Element && !!target.closest('.controls, .pin, a');
   const isControl = (target: EventTarget | null): boolean =>
     target instanceof Element && !!target.closest('.controls');
 
@@ -491,10 +493,10 @@ export function createOrbit(motion: MotionState): OrbitController {
   }
 
   // --------------------------------------------------------------- frame tick
-  let raf = 0;
+  // Driven directly by scene.ts's single requestAnimationFrame loop so camera
+  // physics and WebGL rendering stay locked to the exact same frame.
   let last = performance.now();
-  const tick = (now: number) => {
-    raf = requestAnimationFrame(tick);
+  const step = (now: number) => {
     const dt = Math.min(0.5, Math.max(0.001, (now - last) / 1000));
     last = now;
     const reduced = motion.reduced;
@@ -517,9 +519,6 @@ export function createOrbit(motion: MotionState): OrbitController {
       }
     } else {
       const orbiting = drag?.mode === 'orbit' || pinch !== null;
-      // Exponential coast, integrated in closed form: the angle travelled over
-      // dt is vel * INERTIA_TAU * (1 - e^(-dt / INERTIA_TAU)), so the fling
-      // covers the same arc at any frame rate.
       if (!orbiting && !reduced && (Math.abs(velYaw) > 0.001 || Math.abs(velElev) > 0.001)) {
         const decay = Math.exp(-dt / INERTIA_TAU);
         const travel = (1 - decay) * INERTIA_TAU;
@@ -539,8 +538,6 @@ export function createOrbit(motion: MotionState): OrbitController {
         velElev = 0;
       }
 
-      // Ease zoom and pan toward their targets in real time (frame-rate
-      // independent) and snap when close, so the view always comes to rest.
       const kd = reduced ? 1 : 1 - Math.exp(-dt * ZOOM_EASE);
       const kp = reduced ? 1 : 1 - Math.exp(-dt * PAN_EASE);
       motion.depth += (depthTarget - motion.depth) * kd;
@@ -551,7 +548,6 @@ export function createOrbit(motion: MotionState): OrbitController {
       if (Math.abs(panYTarget - motion.panY) < PAN_SNAP) motion.panY = panYTarget;
     }
   };
-  raf = requestAnimationFrame(tick);
 
   window.addEventListener('pointerdown', onDown);
   window.addEventListener('pointermove', onMove);
@@ -573,8 +569,8 @@ export function createOrbit(motion: MotionState): OrbitController {
 
   return {
     reset,
+    step,
     dispose() {
-      cancelAnimationFrame(raf);
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);

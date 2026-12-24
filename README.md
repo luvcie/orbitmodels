@@ -42,6 +42,11 @@ bun run preview    # serve dist/ on http://127.0.0.1:4173
 - **Scroll wheel / pinch**: zoom deeply in or far out; all diagram labels scale
   smoothly with true 3D perspective depth.
 - **Double-click / double-tap / `R`**: smoothly reset to the top-down home view.
+- **Drag "You are here"** (from the bottom-right corner): drop the red pin
+  anywhere onto the 3D orbital plane to mark where the AI race currently stands.
+  It stays anchored in 3D space as you orbit/zoom and persists in the URL hash
+  (`#pin=x,z`) so you can share it. Drag it back to the bottom-right corner or
+  double-click it to reset.
 - **Click any model or station**: pin its highlight for 8 seconds and trigger a
   soft harmonic chime.
 - **Space** or the top-right pause glyph: pause / resume orbital motion.

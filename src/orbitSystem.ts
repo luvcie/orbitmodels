@@ -579,8 +579,20 @@ function frameOrbit(yaw: number, elev: number, vp: CameraViewport) {
   };
 }
 
+let cachedFitKey = '';
+let cachedFit = { dist: 420, lensX: 0, lensY: 0 };
+
+function cachedFrameOrbit(vp: CameraViewport) {
+  const key = `${vp.width}|${vp.height}|${vp.stageX}|${vp.stageY}|${vp.stageHalfW}|${vp.stageHalfH}|${vp.compact ? 1 : 0}`;
+  if (key !== cachedFitKey) {
+    cachedFitKey = key;
+    cachedFit = frameOrbit(homeYaw(vp), HOME_ELEV, vp);
+  }
+  return cachedFit;
+}
+
 export function cameraFitDistance(vp: CameraViewport): number {
-  return frameOrbit(homeYaw(vp), HOME_ELEV, vp).dist;
+  return cachedFrameOrbit(vp).dist;
 }
 
 export function cameraPose(_time: number, motion: MotionState, vp: CameraViewport): CameraPose {
@@ -588,7 +600,7 @@ export function cameraPose(_time: number, motion: MotionState, vp: CameraViewpor
   const yaw = motion.yaw;
   const elev = clamp(motion.elevation, MIN_ELEV, MAX_ELEV);
 
-  const fit = frameOrbit(homeYaw(vp), HOME_ELEV, vp);
+  const fit = cachedFrameOrbit(vp);
   const dist = fit.dist * Math.pow(ZOOM_BASE, motion.depth);
 
   const sy = Math.sin(yaw);
