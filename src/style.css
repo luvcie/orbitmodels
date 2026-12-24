@@ -366,7 +366,7 @@ button {
   left: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   padding: 4px 6px;
   color: var(--pin);
   pointer-events: auto;
@@ -387,9 +387,58 @@ button {
   transform: none !important;
 }
 
+.pin-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: rgba(164, 174, 198, 0.56);
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.pin:not(.is-docked) .pin-hint {
+  display: none;
+}
+
+.pin-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 0.18s ease;
+}
+
+.pin.is-docked .pin-body {
+  animation: pin-nudge 1.15s ease-in-out 2.6s 1;
+}
+
+@keyframes pin-nudge {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(-2px, -3.5px, 0) rotate(-3.5deg);
+  }
+  55% {
+    transform: translate3d(1px, -1px, 0) rotate(2.5deg);
+  }
+  78% {
+    transform: translate3d(0, -2px, 0) rotate(-1deg);
+  }
+}
+
 .pin:hover {
   color: #ff6052;
   filter: drop-shadow(0 2px 12px rgba(232, 75, 60, 0.55));
+}
+
+.pin:hover .pin-hint {
+  color: rgba(235, 228, 214, 0.86);
+}
+
+.pin.is-docked:hover .pin-body {
+  animation: none;
+  transform: translateY(-2px);
 }
 
 .pin.is-dragging {
@@ -574,6 +623,11 @@ button {
 
   .pin.is-docked {
     bottom: 8px;
+    gap: 7px;
+  }
+
+  .pin-hint {
+    font-size: 9px;
   }
 
   .pin-label {
@@ -594,6 +648,10 @@ button {
   .switch[aria-pressed='true'] .eq i {
     animation: none;
     height: 7px;
+  }
+
+  .pin.is-docked .pin-body {
+    animation: none;
   }
 
   .label,

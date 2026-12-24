@@ -95,7 +95,7 @@ const snapshot = (page) =>
       captions: dbg.captions,
       qwenTags: o.scene.qwenTagRects(),
       pinRect: rect(document.getElementById('pin')),
-      pinText: document.getElementById('pin')?.textContent?.trim() ?? '',
+      pinText: document.querySelector('#pin .pin-label')?.textContent?.trim() ?? '',
       labels,
       mastRect: rect(document.querySelector('.masthead')),
       footRect: rect(document.querySelector('.footnote')),

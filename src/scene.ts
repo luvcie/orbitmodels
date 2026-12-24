@@ -1026,7 +1026,7 @@ export function createScene(
   pinEl.removeAttribute('aria-hidden');
   pinEl.title = 'Drag onto the map to mark where we are (double-click to reset)';
   pinEl.innerHTML =
-    '<svg class="pin-svg" viewBox="0 0 20 26" aria-hidden="true"><path d="M10 0C4.48 0 0 4.48 0 10c0 6.8 10 16 10 16s10-9.2 10-16C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg><span class="pin-label">You are here</span>';
+    '<span class="pin-hint" aria-hidden="true">drag onto map →</span><span class="pin-body"><svg class="pin-svg" viewBox="0 0 20 26" aria-hidden="true"><path d="M10 0C4.48 0 0 4.48 0 10c0 6.8 10 16 10 16s10-9.2 10-16C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg><span class="pin-label">You are here</span></span>';
 
   // Subtle 3D crimson drop-target ring visible on the orbital plane while dragging the pin.
   const dropRing = new THREE.Mesh(
