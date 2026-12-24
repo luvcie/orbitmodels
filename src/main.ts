@@ -9,7 +9,6 @@ import { createSound } from './audio';
 import { BODIES, phaseIndex, type BodyId } from './orbitSystem';
 import { TIMED_RELEASES, type LabId, type TimedRelease } from './data/releases';
 import { createHelixUi, type HelixCamPreset } from './helixUi';
-import type { HelixGeometryMode } from './helix';
 
 const app = document.getElementById('app')!;
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -24,9 +23,9 @@ const motion = createMotionState();
 const sound = createSound();
 
 const HELIX_CAM_PRESETS: Record<HelixCamPreset, CameraTarget> = {
-  headon: { yaw: Math.PI / 2, elev: 0.05, depth: -0.06, panX: 0, panY: 0 },
-  vortex: { yaw: -0.56, elev: 0.24, depth: 0.06, panX: 14, panY: -4 },
-  side: { yaw: 0, elev: 0.06, depth: 0.04, panX: 12, panY: 0 },
+  headon: { yaw: Math.PI / 2, elev: 0.05, depth: -0.1, panX: 0, panY: 0 },
+  vortex: { yaw: -0.44, elev: 0.2, depth: 0.05, panX: 18, panY: -2 },
+  side: { yaw: 0, elev: 0.04, depth: 0.03, panX: 16, panY: 0 },
 };
 
 let hovered: BodyId | null = null;
@@ -167,6 +166,21 @@ const scene = createScene(canvas, motion, {
   },
 });
 
+function stepHelixMilestone(delta: -1 | 1) {
+  helixUi.setPlaying(false);
+  const cur = scene.helixState();
+  const pool = cur.soloLab ? TIMED_RELEASES.filter((r) => r.lab === cur.soloLab) : TIMED_RELEASES;
+  const idx = Math.max(0, pool.findIndex((r) => r.id === cur.selectedId));
+  const next = pool[Math.max(0, Math.min(pool.length - 1, idx + delta))];
+  if (!next) return;
+  scene.setHelixState({ t: next.t, selectedId: next.id });
+  helixUi.setCardOpen(true);
+  helixUi.sync(scene.helixState(), activeHelixPreset);
+  void sound.start();
+  syncSoundUi();
+  sound.chime(TIMED_RELEASES.indexOf(next));
+}
+
 // ------------------------------------------------------------ Helix UI & mode switch
 const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onScrub(t, nearest) {
@@ -182,15 +196,14 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
     syncSoundUi();
     sound.chime(TIMED_RELEASES.indexOf(release));
   },
+  onStepRelease(delta) {
+    stepHelixMilestone(delta);
+  },
   onToggleSolo(lab) {
     const cur = scene.helixState();
     const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
     const nextSel = lab && sel && sel.lab !== lab ? nearestRelease(cur.t, lab).id : cur.selectedId;
     scene.setHelixState({ soloLab: lab, selectedId: nextSel });
-    helixUi.sync(scene.helixState(), activeHelixPreset);
-  },
-  onGeometry(geom: HelixGeometryMode) {
-    scene.setHelixState({ geometry: geom });
     helixUi.sync(scene.helixState(), activeHelixPreset);
   },
   onCameraPreset(preset: HelixCamPreset) {
@@ -294,6 +307,11 @@ window.addEventListener('keydown', (ev) => {
     const target = ev.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     setMode(motion.mode === 'helix' ? 'cycle' : 'helix');
+  } else if (motion.mode === 'helix' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+    const target = ev.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    ev.preventDefault();
+    stepHelixMilestone(ev.key === 'ArrowLeft' ? -1 : 1);
   }
 });
 

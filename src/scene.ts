@@ -676,7 +676,6 @@ export function createScene(
   scene.add(helixLayer.group);
   const helixState: HelixState = {
     t: 1,
-    geometry: 'ascending',
     selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
     soloLab: null,
   };
@@ -1358,7 +1357,7 @@ export function createScene(
     });
   });
 
-  // 4 subtle 3D-anchored year labels visible only in Helix mode
+  // 3D-anchored year labels, Intelligence Index scale ticks, and landmark milestone signposts (Helix mode)
   const helixYearEls = helixLayer.yearAnchors().map((yr) => {
     const el = document.createElement('div');
     el.className = 'label-year';
@@ -1366,6 +1365,28 @@ export function createScene(
     labelLayer.appendChild(el);
     return { label: yr.label, el };
   });
+
+  const helixScaleEls = helixLayer.scaleAnchors().map((sc) => {
+    const el = document.createElement('div');
+    el.className = 'label-scale';
+    el.textContent = sc.label;
+    labelLayer.appendChild(el);
+    return { label: sc.label, el };
+  });
+
+  const helixMilestoneEls = new Map<string, HTMLButtonElement>();
+  for (const rel of TIMED_RELEASES) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'label-milestone';
+    el.textContent = rel.shortLabel ?? rel.model;
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      hooks.onHelixSelect?.(rel);
+    });
+    labelLayer.appendChild(el);
+    helixMilestoneEls.set(rel.id, el);
+  }
 
   // ---------------------------------------------------------------------------
   // Stage & Resize
@@ -1596,20 +1617,84 @@ export function createScene(
 
     if (isHelix) {
       const anchors = helixLayer.yearAnchors();
-      const headOn = Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - Math.PI / 2)) < 0.25 ||
-        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - (Math.PI * 3) / 2)) < 0.25;
-      const dockCutoffY = height - (narrow ? 150 : 162);
+      const headOn =
+        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - Math.PI / 2)) < 0.28 ||
+        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - (Math.PI * 3) / 2)) < 0.28;
+      const dockCutoffY = height - (narrow ? 168 : 178);
+      const cardCutoffX = narrow ? width - 16 : width - 332;
+
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         const proj = project3D(a.pos, pose.homeDist);
-        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY;
-        const op = !clear ? '0' : a.t <= helixState.t + 0.02 ? '0.62' : '0.22';
+        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY && proj.sy > 72;
+        const op = !clear ? '0' : a.t <= helixState.t + 0.02 ? '0.62' : '0.2';
         setLayerStyle(
           helixYearEls[i].el,
           `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`,
           op,
         );
       }
+
+      const scaleAnchors = helixLayer.scaleAnchors();
+      for (let i = 0; i < scaleAnchors.length; i++) {
+        const sc = scaleAnchors[i];
+        const proj = project3D(sc.pos, pose.homeDist);
+        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY && proj.sy > 78 && proj.sx > 34;
+        setLayerStyle(
+          helixScaleEls[i].el,
+          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-100%, -50%)`,
+          clear ? '0.46' : '0',
+        );
+      }
+
+      // Sparse, non-overlapping 3D milestone signpost labels (selected milestone always wins priority)
+      const msAnchors = helixLayer.milestoneAnchors(helixState);
+      const activeIds = new Set<string>();
+      const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
+      const sorted = [...msAnchors].sort((a, b) => Number(b.isSelected) - Number(a.isSelected));
+
+      for (const m of sorted) {
+        const el = helixMilestoneEls.get(m.id);
+        if (!el) continue;
+        const proj = project3D(m.pos, pose.homeDist);
+        const wEst = Math.max(54, m.text.length * 7.2 + 16);
+        const hEst = 22;
+        const box = {
+          l: proj.sx - wEst / 2,
+          r: proj.sx + wEst / 2,
+          t: proj.sy - hEst / 2,
+          b: proj.sy + hEst / 2,
+        };
+        const collides = placedBoxes.some(
+          (p) => box.l < p.r + 8 && box.r > p.l - 8 && box.t < p.b + 6 && box.b > p.t - 6,
+        );
+        const inSafeZone =
+          proj.onScreen &&
+          proj.sy > 76 &&
+          proj.sy < dockCutoffY &&
+          proj.sx > 48 &&
+          (m.isSelected || proj.sx < cardCutoffX);
+
+        if (inSafeZone && (!collides || m.isSelected)) {
+          placedBoxes.push(box);
+          activeIds.add(m.id);
+          el.classList.toggle('is-selected', m.isSelected);
+          setLayerStyle(
+            el,
+            `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -100%)`,
+            m.isSelected ? '1' : '0.82',
+          );
+          el.style.pointerEvents = 'auto';
+        }
+      }
+
+      for (const [id, el] of helixMilestoneEls) {
+        if (!activeIds.has(id)) {
+          setLayerStyle(el, el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
+          el.style.pointerEvents = 'none';
+        }
+      }
+
       renderer.render(scene, camera);
       if (hoveredId !== null) {
         hoveredId = null;

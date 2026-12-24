@@ -572,20 +572,59 @@ button {
 }
 
 /* ------------------------------------------------------------ Helix Research Mode */
-.label-year {
+.label-year,
+.label-scale {
   position: absolute;
   top: 0;
   left: 0;
   font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
   color: rgba(188, 202, 228, 0.72);
   pointer-events: none;
   opacity: 0;
   will-change: transform, opacity;
 }
 
-.app:not(.is-helix) .label-year {
+.label-scale {
+  font-size: 9.5px;
+  color: rgba(164, 178, 206, 0.65);
+}
+
+.label-milestone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(235, 232, 224, 0.88);
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(244, 238, 224, 0.12);
+  background: rgba(6, 10, 20, 0.78);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.label-milestone:hover {
+  color: #ffffff;
+  border-color: rgba(242, 179, 95, 0.5);
+}
+
+.label-milestone.is-selected {
+  color: var(--amber);
+  border-color: rgba(242, 179, 95, 0.55);
+  background: rgba(10, 14, 26, 0.92);
+}
+
+.app:not(.is-helix) .label-year,
+.app:not(.is-helix) .label-scale,
+.app:not(.is-helix) .label-milestone {
   display: none;
 }
 
@@ -617,9 +656,28 @@ button {
   top: 20px;
   left: var(--margin);
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   pointer-events: auto;
+}
+
+.helix-key {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: rgba(164, 176, 202, 0.72);
+  padding-left: 2px;
+  pointer-events: none;
+}
+
+.helix-key span + span::before {
+  content: '·';
+  margin-right: 10px;
+  color: rgba(164, 176, 202, 0.42);
 }
 
 .helix-group {
@@ -881,6 +939,42 @@ button {
   border-right: 2px solid currentColor;
 }
 
+.helix-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(244, 238, 224, 0.12);
+  border-radius: 6px;
+  padding: 2px 5px;
+  background: rgba(255, 255, 255, 0.025);
+  flex: none;
+}
+
+.helix-step-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.helix-step-btn:hover:not(:disabled) {
+  color: var(--amber);
+}
+
+.helix-step-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.helix-step-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  min-width: 34px;
+  text-align: center;
+}
+
 .helix-date {
   font-family: var(--mono);
   font-size: 11px;
@@ -906,7 +1000,7 @@ button {
 
 .helix-curve-wrap {
   position: relative;
-  height: 80px;
+  height: 82px;
   cursor: ew-resize;
   touch-action: none;
 }
@@ -917,11 +1011,70 @@ button {
   display: block;
 }
 
+.helix-hover-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+  padding: 3px 8px;
+  border: 1px solid rgba(244, 238, 224, 0.22);
+  border-radius: 5px;
+  background: rgba(8, 12, 24, 0.94);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.helix-hover-tip.is-visible {
+  opacity: 1;
+}
+
+.helix-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
 .helix-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 6px;
+}
+
+.helix-curve-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  flex: none;
+}
+
+.helix-curve-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.helix-curve-key i {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.helix-curve-key .ck-gold i {
+  background: var(--amber);
+}
+
+.helix-curve-key .ck-teal i {
+  background: #46d3be;
 }
 
 .helix-leg-btn {
@@ -1094,6 +1247,8 @@ button {
     padding: 8px 10px;
   }
 
+  .helix-key,
+  .helix-curve-key,
   .helix-readout {
     display: none;
   }

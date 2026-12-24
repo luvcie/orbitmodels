@@ -284,7 +284,7 @@ await hPage.waitForTimeout(450);
 // Switch to Helix mode via top-right Cycle | Helix control
 await hPage.click('#mode-helix');
 await hPage.waitForFunction(
-  () => window.__orbit.mode === 'helix' && Math.abs(window.__orbit.motion.elevation - 0.24) < 0.04,
+  () => window.__orbit.mode === 'helix' && Math.abs(window.__orbit.motion.elevation - 0.2) < 0.04,
   null,
   { timeout: 4000 },
 );
@@ -294,27 +294,40 @@ const h1 = await hPage.evaluate(() => ({
   elev: window.__orbit.motion.elevation,
   yaw: window.__orbit.motion.yaw,
   model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
-  sources: document.querySelectorAll('.helix-source').length,
+  sources: [...document.querySelectorAll('.helix-source')].map((a) => a.getAttribute('href') || ''),
   legendCount: document.querySelectorAll('.helix-leg-btn').length,
+  visibleSignposts: [...document.querySelectorAll('.label-milestone')].filter((el) => parseFloat(el.style.opacity || '0') > 0.5).length,
   helixVisible: getComputedStyle(document.getElementById('helix-ui')).visibility === 'visible',
 }));
-check('Helix toggle morphs camera to 3/4 vortex', h1.mode === 'helix' && h1.helixVisible && near(h1.elev, 0.24, 0.05), `elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`);
-check('research card displays latest milestone with clickable sources', h1.model.includes('Opus 5.6') && h1.sources >= 2, `${h1.model} (${h1.sources} sources)`);
+check('Helix toggle morphs camera to 3D Helix view', h1.mode === 'helix' && h1.helixVisible && near(h1.elev, 0.2, 0.05), `elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`);
+check('research card displays latest milestone with permanent permalink sources', h1.model.includes('Opus 5.6') && h1.sources.length >= 2 && h1.sources.every((u) => /claude-opus-5-6/.test(u)), h1.sources.join(', '));
+check('3D milestone signposts appear cleanly on the golden spine', h1.visibleSignposts >= 4, `${h1.visibleSignposts} visible signposts`);
 check('all 9 labs appear in legend (incl. Kimi, GLM, Mistral)', h1.legendCount === 9, `${h1.legendCount} labs`);
 await hPage.screenshot({ path: `${SHOTS}/10-helix-vortex.png` });
 
-// Switch to Side Scaling preset
+// Step back one milestone with Prev button
+await hPage.click('#helix-prev');
+await hPage.waitForTimeout(250);
+const stepped = await hPage.evaluate(() => ({
+  model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+  count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
+}));
+check('Prev button steps chronologically to Mistral 5 Flash (21/22)', stepped.model.includes('Mistral 5 Flash') && stepped.count === '21/22', `${stepped.count}: ${stepped.model}`);
+await hPage.click('#helix-next');
+await hPage.waitForTimeout(200);
+
+// Switch to Scaling Curve preset
 await hPage.click('[data-cam="side"]');
 await hPage.waitForFunction(
-  () => Math.abs(window.__orbit.motion.yaw) < 0.05 && Math.abs(window.__orbit.motion.elevation - 0.06) < 0.04,
+  () => Math.abs(window.__orbit.motion.yaw) < 0.05 && Math.abs(window.__orbit.motion.elevation - 0.04) < 0.04,
   null,
   { timeout: 4000 },
 );
 await hPage.waitForTimeout(250);
 await hPage.screenshot({ path: `${SHOTS}/11-helix-side.png` });
-check('Side Scaling camera preset aligns perpendicular to scaling spine', true);
+check('Scaling Curve camera preset aligns perpendicular to scaling spine', true);
 
-// Switch to Head-on preset
+// Switch to SOTA Bullseye preset
 await hPage.click('[data-cam="headon"]');
 await hPage.waitForFunction(
   () => Math.abs(window.__orbit.motion.yaw - Math.PI / 2) < 0.06,
@@ -323,20 +336,20 @@ await hPage.waitForFunction(
 );
 await hPage.waitForTimeout(250);
 await hPage.screenshot({ path: `${SHOTS}/12-helix-headon.png` });
-check('Head-on camera preset looks straight down the time axis', true);
+check('SOTA Bullseye camera preset looks straight down the frontier core', true);
 
 // Return to 3/4 vortex and scrub timeline back to ~Jan 2025
 await hPage.click('[data-cam="vortex"]');
 await hPage.waitForTimeout(650);
 const curveBox = await hPage.locator('#helix-curve').boundingBox();
-await hPage.mouse.click(curveBox.x + curveBox.width * 0.49, curveBox.y + curveBox.height * 0.5);
+await hPage.mouse.click(curveBox.x + curveBox.width * 0.52, curveBox.y + curveBox.height * 0.5);
 await hPage.waitForTimeout(250);
 const scrubbed = await hPage.evaluate(() => ({
   t: window.__orbit.scene.helixState().t,
   date: document.getElementById('helix-date')?.textContent?.trim() ?? '',
   model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
 }));
-check('scrubbing scaling curve updates timeline date and 3D wavefront', scrubbed.t > 0.35 && scrubbed.t < 0.65 && /2025/.test(scrubbed.date), `t=${fmt(scrubbed.t)} date=${scrubbed.date} model=${scrubbed.model}`);
+check('scrubbing scaling curve updates timeline date and 3D wavefront', scrubbed.t > 0.42 && scrubbed.t < 0.65 && /2025/.test(scrubbed.date), `t=${fmt(scrubbed.t)} date=${scrubbed.date} model=${scrubbed.model}`);
 await hPage.screenshot({ path: `${SHOTS}/13-helix-scrubbed.png` });
 
 // Scrub back to end and solo Mistral in the legend

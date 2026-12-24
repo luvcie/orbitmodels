@@ -1,5 +1,6 @@
-// Helix Research Mode UI: interactive scaling-curve timeline scrubber (2023 to Dec 2026),
-// 9-lab filter legend, camera/geometry presets, and collapsible source-cited research card.
+// Helix Research Mode UI: plain-English camera presets, 1-line visual key,
+// step-by-step Prev/Next milestone navigation, legible Y-axis scaling chart
+// with hover tooltips, 9-lab spotlight legend, and permanent-link research card.
 import {
   LABS,
   LAB_ORDER,
@@ -12,9 +13,9 @@ import {
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixGeometryMode, HelixState } from './helix';
+import type { HelixState } from './helix';
 
-export type HelixCamPreset = 'headon' | 'vortex' | 'side';
+export type HelixCamPreset = 'vortex' | 'side' | 'headon';
 
 export interface HelixUiHandle {
   sync(state: HelixState, activePreset: HelixCamPreset | null): void;
@@ -31,8 +32,8 @@ export function createHelixUi(
   hooks: {
     onScrub(t: number, nearest: TimedRelease): void;
     onSelectRelease(release: TimedRelease): void;
+    onStepRelease(delta: -1 | 1): void;
     onToggleSolo(lab: LabId | null): void;
-    onGeometry(mode: HelixGeometryMode): void;
     onCameraPreset(preset: HelixCamPreset): void;
     onTogglePlay(playing: boolean): void;
   },
@@ -40,13 +41,13 @@ export function createHelixUi(
   root.innerHTML = `
     <div class="helix-toolbar">
       <div class="helix-group" role="group" aria-label="Helix camera angle">
-        <button type="button" class="helix-pill" data-cam="headon">Head-on</button>
-        <button type="button" class="helix-pill is-active" data-cam="vortex">3/4 Vortex</button>
-        <button type="button" class="helix-pill" data-cam="side">Side Scaling</button>
+        <button type="button" class="helix-pill is-active" data-cam="vortex">3D Helix</button>
+        <button type="button" class="helix-pill" data-cam="side">Scaling Curve</button>
+        <button type="button" class="helix-pill" data-cam="headon">SOTA Bullseye</button>
       </div>
-      <div class="helix-group" role="group" aria-label="Helix geometry">
-        <button type="button" class="helix-pill is-active" data-geom="ascending">Ascending</button>
-        <button type="button" class="helix-pill" data-geom="straight">Straight</button>
+      <div class="helix-key" aria-hidden="true">
+        <span>Up: Intelligence Index</span>
+        <span>Closer to gold core = closer to #1 SOTA</span>
       </div>
     </div>
 
@@ -56,9 +57,14 @@ export function createHelixUi(
     <section class="helix-dock" aria-label="Chronological scaling timeline">
       <div class="helix-dock-head">
         <div class="helix-dock-left">
-          <button type="button" class="helix-play" id="helix-play" aria-label="Play timeline" aria-pressed="false">
+          <button type="button" class="helix-play" id="helix-play" aria-label="Play timeline" aria-pressed="false" title="Play timeline">
             <span class="helix-play-glyph" aria-hidden="true"></span>
           </button>
+          <div class="helix-stepper" role="group" aria-label="Step milestones">
+            <button type="button" class="helix-step-btn" id="helix-prev" aria-label="Previous milestone" title="Previous milestone (Left arrow)">&larr;</button>
+            <span class="helix-step-count" id="helix-step-count"></span>
+            <button type="button" class="helix-step-btn" id="helix-next" aria-label="Next milestone" title="Next milestone (Right arrow)">&rarr;</button>
+          </div>
           <span class="helix-date" id="helix-date"></span>
           <span class="helix-headline" id="helix-headline"></span>
         </div>
@@ -66,27 +72,45 @@ export function createHelixUi(
       </div>
       <div class="helix-curve-wrap" id="helix-curve-wrap">
         <canvas id="helix-curve" aria-label="Intelligence Index scaling curve from 2023 to 2026"></canvas>
+        <div class="helix-hover-tip" id="helix-hover-tip" aria-hidden="true"></div>
       </div>
-      <div class="helix-legend" id="helix-legend"></div>
+      <div class="helix-legend-row">
+        <div class="helix-legend" id="helix-legend"></div>
+        <div class="helix-curve-key" aria-hidden="true">
+          <span class="ck-gold"><i></i>Frontier</span>
+          <span class="ck-teal"><i></i>Open weights</span>
+        </div>
+      </div>
     </section>
   `;
 
   const cardEl = root.querySelector<HTMLElement>('#helix-card')!;
   const reopenBtn = root.querySelector<HTMLButtonElement>('#helix-card-reopen')!;
   const playBtn = root.querySelector<HTMLButtonElement>('#helix-play')!;
+  const prevBtn = root.querySelector<HTMLButtonElement>('#helix-prev')!;
+  const nextBtn = root.querySelector<HTMLButtonElement>('#helix-next')!;
+  const stepCountEl = root.querySelector<HTMLElement>('#helix-step-count')!;
   const dateEl = root.querySelector<HTMLElement>('#helix-date')!;
   const headlineEl = root.querySelector<HTMLElement>('#helix-headline')!;
   const readoutEl = root.querySelector<HTMLElement>('#helix-readout')!;
   const curveWrap = root.querySelector<HTMLElement>('#helix-curve-wrap')!;
   const curveCanvas = root.querySelector<HTMLCanvasElement>('#helix-curve')!;
+  const hoverTipEl = root.querySelector<HTMLElement>('#helix-hover-tip')!;
   const legendEl = root.querySelector<HTMLElement>('#helix-legend')!;
   const camBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-cam]')];
-  const geomBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-geom]')];
 
   const ctx = curveCanvas.getContext('2d')!;
   let state: HelixState = { ...initial };
   let playing = false;
   let lastCardKey = '';
+  let hoveredReleaseId: string | null = null;
+
+  const PAD_L = 34;
+  const PAD_R = 12;
+  const PAD_T = 10;
+  const PAD_B = 18;
+  const SCORE_MIN = 10;
+  const SCORE_SPAN = 58;
 
   const nearestReleaseFor = (t: number, soloLab: LabId | null): TimedRelease => {
     const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
@@ -111,9 +135,8 @@ export function createHelixUi(
     const rel =
       TIMED_RELEASES.find((r) => r.id === state.selectedId) ??
       TIMED_RELEASES[TIMED_RELEASES.length - 1];
-    const key = `${rel.id}`;
-    if (key === lastCardKey) return;
-    lastCardKey = key;
+    if (rel.id === lastCardKey) return;
+    lastCardKey = rel.id;
     const lab = LABS[rel.lab];
     const tag = rel.openWeights ? 'Open' : 'Closed';
     cardEl.innerHTML = `
@@ -163,7 +186,7 @@ export function createHelixUi(
       const lab = LABS[id];
       const dim = state.soloLab !== null && state.soloLab !== id;
       const active = state.soloLab === id;
-      return `<button type="button" class="helix-leg-btn${dim ? ' is-dim' : ''}${active ? ' is-solo' : ''}" data-lab="${id}">
+      return `<button type="button" class="helix-leg-btn${dim ? ' is-dim' : ''}${active ? ' is-solo' : ''}" data-lab="${id}" title="Filter to ${lab.name}">
         <i style="background:${lab.color}"></i>${lab.name}
       </button>`;
     }).join('');
@@ -179,7 +202,7 @@ export function createHelixUi(
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = curveWrap.getBoundingClientRect();
     const w = Math.max(200, Math.round(rect.width));
-    const h = Math.max(54, Math.round(rect.height));
+    const h = Math.max(60, Math.round(rect.height));
     if (curveCanvas.width !== Math.round(w * dpr) || curveCanvas.height !== Math.round(h * dpr)) {
       curveCanvas.width = Math.round(w * dpr);
       curveCanvas.height = Math.round(h * dpr);
@@ -192,26 +215,27 @@ export function createHelixUi(
     const { w, h } = resizeCanvas();
     ctx.clearRect(0, 0, w, h);
 
-    const padL = 10;
-    const padR = 10;
-    const padT = 10;
-    const padB = 18;
-    const cw = w - padL - padR;
-    const ch = h - padT - padB;
-    const xOf = (t: number) => padL + t * cw;
-    const yOf = (score: number) => padT + ch * (1 - (score - 10) / 58);
+    const cw = w - PAD_L - PAD_R;
+    const ch = h - PAD_T - PAD_B;
+    const xOf = (t: number) => PAD_L + t * cw;
+    const yOf = (score: number) => PAD_T + ch * (1 - (score - SCORE_MIN) / SCORE_SPAN);
 
-    // Dashed scaling-law trendline
-    ctx.beginPath();
-    ctx.setLineDash([4, 4]);
-    ctx.moveTo(xOf(0), yOf(15));
-    ctx.lineTo(xOf(1), yOf(65));
-    ctx.strokeStyle = 'rgba(154, 186, 255, 0.22)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Subtle horizontal Y-axis gridlines & labels (20, 40, 60 Intelligence Index)
+    ctx.font = '9.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'right';
+    for (const tick of [20, 40, 60]) {
+      const y = yOf(tick);
+      ctx.beginPath();
+      ctx.moveTo(PAD_L, y);
+      ctx.lineTo(w - PAD_R, y);
+      ctx.strokeStyle = 'rgba(244, 238, 224, 0.06)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(150, 162, 188, 0.56)';
+      ctx.fillText(String(tick), PAD_L - 7, y + 3);
+    }
 
-    // Faint future frontier line beyond currentT
+    // Faint future frontier preview beyond playhead
     if (state.t < 0.995) {
       ctx.beginPath();
       for (let i = 0; i <= 48; i++) {
@@ -235,20 +259,20 @@ export function createHelixUi(
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = 'rgba(70, 211, 190, 0.72)';
-    ctx.lineWidth = 1.45;
+    ctx.strokeStyle = 'rgba(70, 211, 190, 0.78)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     // Closed / overall frontier area fill + gold curve
     ctx.beginPath();
-    ctx.moveTo(xOf(0), padT + ch);
+    ctx.moveTo(xOf(0), PAD_T + ch);
     for (let i = 0; i <= 90; i++) {
       const t = (i / 90) * state.t;
       ctx.lineTo(xOf(t), yOf(frontierIndexAt(t)));
     }
-    ctx.lineTo(xOf(state.t), padT + ch);
+    ctx.lineTo(xOf(state.t), PAD_T + ch);
     ctx.closePath();
-    const fill = ctx.createLinearGradient(0, padT, 0, padT + ch);
+    const fill = ctx.createLinearGradient(0, PAD_T, 0, PAD_T + ch);
     fill.addColorStop(0, 'rgba(242, 179, 95, 0.22)');
     fill.addColorStop(1, 'rgba(242, 179, 95, 0.01)');
     ctx.fillStyle = fill;
@@ -266,13 +290,13 @@ export function createHelixUi(
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Vertical playhead
+    // Playhead
     const px = xOf(state.t);
     ctx.beginPath();
-    ctx.moveTo(px, padT - 4);
-    ctx.lineTo(px, padT + ch + 2);
-    ctx.strokeStyle = 'rgba(244, 238, 224, 0.78)';
-    ctx.lineWidth = 1.2;
+    ctx.moveTo(px, PAD_T - 4);
+    ctx.lineTo(px, PAD_T + ch + 2);
+    ctx.strokeStyle = 'rgba(244, 238, 224, 0.8)';
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
     // Milestone dots
@@ -281,15 +305,16 @@ export function createHelixUi(
       const x = xOf(rel.t);
       const y = yOf(rel.index);
       const isSel = rel.id === state.selectedId;
+      const isHov = rel.id === hoveredReleaseId;
       ctx.beginPath();
-      ctx.arc(x, y, isSel ? 5 : 3.2, 0, Math.PI * 2);
+      ctx.arc(x, y, isSel ? 5.2 : isHov ? 4.6 : 3.2, 0, Math.PI * 2);
       ctx.fillStyle = isSel ? '#ffffff' : LABS[rel.lab].color;
-      ctx.globalAlpha = rel.t <= state.t + 0.012 ? 1 : 0.28;
+      ctx.globalAlpha = rel.t <= state.t + 0.012 || isHov ? 1 : 0.3;
       ctx.fill();
       ctx.globalAlpha = 1;
     }
 
-    // Year labels
+    // Year axis labels
     ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
     ctx.fillStyle = 'rgba(150, 162, 188, 0.68)';
     ctx.textAlign = 'center';
@@ -299,42 +324,50 @@ export function createHelixUi(
   };
 
   const syncHeader = () => {
-    const rel =
-      TIMED_RELEASES.find((r) => r.id === state.selectedId) ??
-      TIMED_RELEASES[TIMED_RELEASES.length - 1];
+    const pool = state.soloLab
+      ? TIMED_RELEASES.filter((r) => r.lab === state.soloLab)
+      : TIMED_RELEASES;
+    const idx = Math.max(0, pool.findIndex((r) => r.id === state.selectedId));
+    const rel = pool[idx] ?? TIMED_RELEASES[TIMED_RELEASES.length - 1];
+    stepCountEl.textContent = `${idx + 1}/${pool.length}`;
+    prevBtn.disabled = idx <= 0;
+    nextBtn.disabled = idx >= pool.length - 1;
     dateEl.textContent = tToDateLabel(state.t);
     headlineEl.textContent = `${rel.model} (${LABS[rel.lab].name})`;
     readoutEl.textContent = `Frontier ${frontierIndexAt(state.t).toFixed(0)} · Open ${openIndexAt(state.t).toFixed(0)}`;
   };
 
-  // Pointer scrubbing on the scaling curve
+  const hitDot = (clientX: number, clientY: number): { rel: TimedRelease; x: number; y: number } | null => {
+    const rect = curveCanvas.getBoundingClientRect();
+    const cw = rect.width - PAD_L - PAD_R;
+    const ch = rect.height - PAD_T - PAD_B;
+    let best: { rel: TimedRelease; x: number; y: number } | null = null;
+    let bestD = 16;
+    for (const rel of TIMED_RELEASES) {
+      if (state.soloLab && rel.lab !== state.soloLab) continue;
+      const lx = PAD_L + rel.t * cw;
+      const ly = PAD_T + ch * (1 - (rel.index - SCORE_MIN) / SCORE_SPAN);
+      const d = Math.hypot(clientX - (rect.left + lx), clientY - (rect.top + ly));
+      if (d < bestD) {
+        bestD = d;
+        best = { rel, x: lx, y: ly };
+      }
+    }
+    return best;
+  };
+
+  // Pointer scrubbing & dot hover tooltips on the scaling curve
   let scrubbing = false;
   const scrubAt = (clientX: number, clientY: number, isClick: boolean) => {
     const rect = curveCanvas.getBoundingClientRect();
-    const padL = 10;
-    const padR = 10;
-    const t = Math.max(0.015, Math.min(1, (clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
-
-    // If clicking right near a specific milestone dot, snap directly to it
+    const t = Math.max(
+      0.015,
+      Math.min(1, (clientX - rect.left - PAD_L) / Math.max(1, rect.width - PAD_L - PAD_R)),
+    );
     if (isClick) {
-      const padT = 10;
-      const padB = 18;
-      const cw = rect.width - padL - padR;
-      const ch = rect.height - padT - padB;
-      let hit: TimedRelease | null = null;
-      let bestD = 15;
-      for (const rel of TIMED_RELEASES) {
-        if (state.soloLab && rel.lab !== state.soloLab) continue;
-        const rx = rect.left + padL + rel.t * cw;
-        const ry = rect.top + padT + ch * (1 - (rel.index - 10) / 58);
-        const d = Math.hypot(clientX - rx, clientY - ry);
-        if (d < bestD) {
-          bestD = d;
-          hit = rel;
-        }
-      }
+      const hit = hitDot(clientX, clientY);
       if (hit) {
-        hooks.onSelectRelease(hit);
+        hooks.onSelectRelease(hit.rel);
         setCardOpen(true);
         return;
       }
@@ -349,9 +382,33 @@ export function createHelixUi(
     scrubAt(ev.clientX, ev.clientY, true);
   };
   const onCurveMove = (ev: PointerEvent) => {
-    if (!scrubbing) return;
-    ev.stopPropagation();
-    scrubAt(ev.clientX, ev.clientY, false);
+    if (scrubbing) {
+      ev.stopPropagation();
+      scrubAt(ev.clientX, ev.clientY, false);
+      hoverTipEl.classList.remove('is-visible');
+      return;
+    }
+    const hit = hitDot(ev.clientX, ev.clientY);
+    const nextId = hit?.rel.id ?? null;
+    if (nextId !== hoveredReleaseId) {
+      hoveredReleaseId = nextId;
+      drawCurve();
+    }
+    if (hit) {
+      hoverTipEl.textContent = `${formatIsoDate(hit.rel.date)} · ${hit.rel.model} · Index ${hit.rel.index}`;
+      const clampedX = Math.max(84, Math.min(curveWrap.clientWidth - 84, hit.x));
+      hoverTipEl.style.transform = `translate3d(${clampedX.toFixed(0)}px, ${Math.max(4, hit.y - 26).toFixed(0)}px, 0) translateX(-50%)`;
+      hoverTipEl.classList.add('is-visible');
+    } else {
+      hoverTipEl.classList.remove('is-visible');
+    }
+  };
+  const onCurveLeave = () => {
+    if (hoveredReleaseId !== null) {
+      hoveredReleaseId = null;
+      drawCurve();
+    }
+    hoverTipEl.classList.remove('is-visible');
   };
   const onCurveUp = (ev: PointerEvent) => {
     if (!scrubbing) return;
@@ -365,10 +422,13 @@ export function createHelixUi(
 
   curveWrap.addEventListener('pointerdown', onCurveDown);
   curveWrap.addEventListener('pointermove', onCurveMove);
+  curveWrap.addEventListener('pointerleave', onCurveLeave);
   curveWrap.addEventListener('pointerup', onCurveUp);
   curveWrap.addEventListener('pointercancel', onCurveUp);
 
   reopenBtn.addEventListener('click', () => setCardOpen(true));
+  prevBtn.addEventListener('click', () => hooks.onStepRelease(-1));
+  nextBtn.addEventListener('click', () => hooks.onStepRelease(1));
   playBtn.addEventListener('click', () => {
     playing = !playing;
     playBtn.setAttribute('aria-pressed', String(playing));
@@ -378,12 +438,6 @@ export function createHelixUi(
   camBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       hooks.onCameraPreset(btn.dataset.cam as HelixCamPreset);
-    });
-  });
-
-  geomBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      hooks.onGeometry(btn.dataset.geom as HelixGeometryMode);
     });
   });
 
@@ -404,7 +458,6 @@ export function createHelixUi(
       syncHeader();
       drawCurve();
       camBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.cam === activePreset));
-      geomBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.geom === state.geometry));
     },
     setPlaying(on) {
       playing = on;
@@ -416,6 +469,7 @@ export function createHelixUi(
     dispose() {
       curveWrap.removeEventListener('pointerdown', onCurveDown);
       curveWrap.removeEventListener('pointermove', onCurveMove);
+      curveWrap.removeEventListener('pointerleave', onCurveLeave);
       curveWrap.removeEventListener('pointerup', onCurveUp);
       curveWrap.removeEventListener('pointercancel', onCurveUp);
       window.removeEventListener('resize', onResize);

@@ -1,6 +1,6 @@
 // Curated, source-cited chronology of frontier AI model releases (Mar 2023 to Dec 2026).
-// Add a new model by appending one object to RELEASES; the 3D helical vortex, scaling curve,
-// and research card automatically update from this single source of truth.
+// Every source URL is a verified permanent permalink (arXiv paper, exact announcement slug,
+// Hugging Face model repo, Epoch AI dataset, or Artificial Analysis model page).
 
 export type LabId =
   | 'openai'
@@ -19,12 +19,8 @@ export interface LabMeta {
   org: string;
   color: string;
   icon: 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'grok' | 'kimi' | 'glm' | 'mistral';
-  /** Base orbital radius around the ascending golden core (world units). */
-  radius: number;
-  /** Helical turns over the 2023..2026 span. */
-  turns: number;
-  /** Starting phase angle (radians). */
-  phase: number;
+  /** Evenly spaced angular lane around the golden frontier core (radians). */
+  laneAngle: number;
   core6: boolean;
 }
 
@@ -39,10 +35,14 @@ export interface ReleaseEntry {
   date: string;
   lab: LabId;
   model: string;
+  /** Short label shown in 3D space for major frontier signposts. */
+  shortLabel?: string;
+  /** True for key frontier-defining jumps labeled directly on the 3D spine. */
+  landmark?: boolean;
   /**
-   * Comparable frontier capability score on a 0..70 scale aligned to
-   * Artificial Analysis Intelligence Index v5.1 (older 2023..2025 models are
-   * cross-walked estimates and clearly tagged via indexBasis).
+   * Comparable frontier capability score aligned to Artificial Analysis
+   * Intelligence Index v5.1 (older 2023..2025 models are cross-walked estimates
+   * and explicitly tagged via indexBasis).
    */
   index: number;
   indexBasis: 'AA v5.1' | 'AA v4/v5' | 'Normalized est.';
@@ -54,16 +54,17 @@ export interface ReleaseEntry {
   sources: readonly SourceLink[];
 }
 
+const TAU = Math.PI * 2;
+const lane = (slot: number) => (slot / 9) * TAU + 0.35;
+
 export const LABS: Record<LabId, LabMeta> = {
   openai: {
     id: 'openai',
     name: 'OpenAI',
     org: 'OpenAI',
-    color: '#efe8d8',
+    color: '#f2ead8',
     icon: 'openai',
-    radius: 26,
-    turns: 3.4,
-    phase: 0.2,
+    laneAngle: lane(0),
     core6: true,
   },
   anthropic: {
@@ -72,9 +73,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Anthropic',
     color: '#e88b5e',
     icon: 'claude',
-    radius: 30,
-    turns: 3.25,
-    phase: 2.35,
+    laneAngle: lane(1),
     core6: true,
   },
   google: {
@@ -83,9 +82,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Google DeepMind',
     color: '#f4b350',
     icon: 'gemini',
-    radius: 39,
-    turns: 2.65,
-    phase: 4.15,
+    laneAngle: lane(2),
     core6: true,
   },
   deepseek: {
@@ -94,9 +91,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'DeepSeek',
     color: '#6ca6ff',
     icon: 'deepseek',
-    radius: 54,
-    turns: 2.1,
-    phase: 1.1,
+    laneAngle: lane(3),
     core6: true,
   },
   // unslop-ignore: Qwen brand violet kept strictly inside its helix and emblem
@@ -106,20 +101,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Alibaba Qwen',
     color: '#9d8eff',
     icon: 'qwen',
-    radius: 49,
-    turns: 2.3,
-    phase: 3.45,
-    core6: true,
-  },
-  xai: {
-    id: 'xai',
-    name: 'xAI',
-    org: 'xAI',
-    color: '#cfd7e6',
-    icon: 'grok',
-    radius: 45,
-    turns: 2.45,
-    phase: 5.1,
+    laneAngle: lane(4),
     core6: true,
   },
   kimi: {
@@ -128,9 +110,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Moonshot AI',
     color: '#46d3be',
     icon: 'kimi',
-    radius: 47,
-    turns: 2.2,
-    phase: 0.72,
+    laneAngle: lane(5),
     core6: false,
   },
   glm: {
@@ -139,9 +119,7 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Z.ai (Zhipu)',
     color: '#e7c454',
     icon: 'glm',
-    radius: 51,
-    turns: 2.15,
-    phase: 2.85,
+    laneAngle: lane(6),
     core6: false,
   },
   mistral: {
@@ -150,10 +128,17 @@ export const LABS: Record<LabId, LabMeta> = {
     org: 'Mistral AI',
     color: '#ff6f4c',
     icon: 'mistral',
-    radius: 43,
-    turns: 2.38,
-    phase: 4.75,
+    laneAngle: lane(7),
     core6: false,
+  },
+  xai: {
+    id: 'xai',
+    name: 'xAI',
+    org: 'xAI',
+    color: '#cfd7e6',
+    icon: 'grok',
+    laneAngle: lane(8),
+    core6: true,
   },
 };
 
@@ -175,6 +160,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2023-03-14',
     lab: 'openai',
     model: 'GPT-4',
+    shortLabel: 'GPT-4',
+    landmark: true,
     index: 16,
     indexBasis: 'Normalized est.',
     openWeights: false,
@@ -184,7 +171,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'Set the modern frontier baseline and kicked off the multi-lab scaling race across text and vision.',
     sources: [
       { label: 'arXiv:2303.08774', url: 'https://arxiv.org/abs/2303.08774' },
-      { label: 'Epoch AI Data', url: 'https://epoch.ai/data/ai-models' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -201,7 +188,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'First natively multimodal frontier system trained end-to-end across text, images, audio, and video.',
     sources: [
       { label: 'arXiv:2312.11805', url: 'https://arxiv.org/abs/2312.11805' },
-      { label: 'Epoch AI Data', url: 'https://epoch.ai/data/ai-models' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -218,7 +205,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'First model to convincingly rival and surpass GPT-4 across reasoning, writing, and long-context recall.',
     sources: [
       { label: 'Anthropic Announcement', url: 'https://www.anthropic.com/news/claude-3-family' },
-      { label: 'Epoch AI Data', url: 'https://epoch.ai/data/ai-models' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -226,6 +213,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2024-06-20',
     lab: 'anthropic',
     model: 'Claude 3.5 Sonnet',
+    shortLabel: 'Claude 3.5',
+    landmark: true,
     index: 25,
     indexBasis: 'Normalized est.',
     openWeights: false,
@@ -234,8 +223,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$3 / $15',
     summary: 'Breakthrough in real-world coding and interactive tool use; pulled Anthropic tightly into the developer core.',
     sources: [
-      { label: 'Anthropic Model Card', url: 'https://www.anthropic.com/news/claude-3-5-sonnet' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-3-5-sonnet' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -243,6 +232,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2024-09-12',
     lab: 'openai',
     model: 'OpenAI o1-preview',
+    shortLabel: 'o1',
+    landmark: true,
     index: 32,
     indexBasis: 'Normalized est.',
     openWeights: false,
@@ -251,8 +242,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$15 / $60',
     summary: 'Opened the second scaling law: reinforcement learning over hidden chains of thought at inference time.',
     sources: [
-      { label: 'OpenAI System Card', url: 'https://openai.com/index/learning-to-reason-with-llms/' },
-      { label: 'Epoch AI Data', url: 'https://epoch.ai/data/ai-models' },
+      { label: 'OpenAI Post', url: 'https://openai.com/index/learning-to-reason-with-llms/' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -277,6 +268,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2025-01-20',
     lab: 'deepseek',
     model: 'DeepSeek-R1',
+    shortLabel: 'DeepSeek-R1',
+    landmark: true,
     index: 39,
     indexBasis: 'AA v4/v5',
     openWeights: true,
@@ -286,7 +279,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'MIT-licensed reasoning shockwave that matched closed o1 reasoning and triggered an open-weight revolution.',
     sources: [
       { label: 'arXiv:2501.12948', url: 'https://arxiv.org/abs/2501.12948' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/deepseek-ai/DeepSeek-R1' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/deepseek-r1' },
     ],
   },
   {
@@ -294,6 +288,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2025-03-25',
     lab: 'google',
     model: 'Gemini 2.5 Pro',
+    shortLabel: 'Gemini 2.5',
+    landmark: true,
     index: 44,
     indexBasis: 'AA v4/v5',
     openWeights: false,
@@ -302,8 +298,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$1.25 / $10',
     summary: 'Combined native thinking with a 1M context window, propelling Google back to the top of coding and reasoning charts.',
     sources: [
-      { label: 'Google DeepMind Blog', url: 'https://blog.google/technology/google-deepmind/gemini-model-thinking-updates-march-2025/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Google DeepMind Post', url: 'https://blog.google/technology/google-deepmind/gemini-model-thinking-updates-march-2025/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-2-5-pro' },
     ],
   },
   {
@@ -320,7 +316,24 @@ export const RELEASES: readonly ReleaseEntry[] = [
     summary: 'Hybrid thinking/non-thinking Apache 2.0 family spanning 0.6B to 235B that made strong open weights ubiquitous.',
     sources: [
       { label: 'arXiv:2505.09388', url: 'https://arxiv.org/abs/2505.09388' },
-      { label: 'Hugging Face', url: 'https://huggingface.co/Qwen' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/Qwen/Qwen3-235B-A22B' },
+    ],
+  },
+  {
+    id: 'claude-4-opus',
+    date: '2025-05-22',
+    lab: 'anthropic',
+    model: 'Claude Opus 4',
+    index: 46,
+    indexBasis: 'AA v4/v5',
+    openWeights: false,
+    params: 'Hybrid Reasoning Frontier',
+    compute: '10^25+ FLOP era',
+    pricePerM: '$15 / $75',
+    summary: 'Sustained multi-hour agentic coding with extended thinking and tool use, extending Anthropic lead in SWE workflows.',
+    sources: [
+      { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-4' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/claude-4-opus' },
     ],
   },
   {
@@ -336,8 +349,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$3 / $15',
     summary: 'Scaled RL training on xAI Colossus hardware to push scientific reasoning and multi-agent tool use.',
     sources: [
-      { label: 'xAI Announcement', url: 'https://x.ai/news/grok-4' },
-      { label: 'Epoch AI Data', url: 'https://epoch.ai/data/ai-models' },
+      { label: 'xAI Post', url: 'https://x.ai/news/grok-4' },
+      { label: 'Epoch AI Dataset', url: 'https://epoch.ai/data/notable-ai-models' },
     ],
   },
   {
@@ -353,8 +366,27 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$0.60 / $2.50',
     summary: 'First 1T-parameter open MoE trained smoothly with the MuonClip optimizer; breakout agentic tool-use contender.',
     sources: [
-      { label: 'Moonshot Tech Report', url: 'https://github.com/MoonshotAI/Kimi-K2' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'GitHub Tech Report', url: 'https://github.com/MoonshotAI/Kimi-K2' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/kimi-k2' },
+    ],
+  },
+  {
+    id: 'gpt-5',
+    date: '2025-08-07',
+    lab: 'openai',
+    model: 'GPT-5',
+    shortLabel: 'GPT-5',
+    landmark: true,
+    index: 50,
+    indexBasis: 'AA v4/v5',
+    openWeights: false,
+    params: 'Unified Router Frontier',
+    compute: 'Next-gen RL + pretrain',
+    pricePerM: '$1.25 / $10',
+    summary: 'Unified fast and deep-reasoning models behind adaptive test-time effort, setting new highs across coding and science.',
+    sources: [
+      { label: 'OpenAI Post', url: 'https://openai.com/index/introducing-gpt-5/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gpt-5' },
     ],
   },
   {
@@ -370,8 +402,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Open Weights (MIT)',
     summary: 'Z.ai 744B MoE flagship built for long-horizon software engineering, followed by 1M-context GLM-5.2 under MIT.',
     sources: [
-      { label: 'Z.ai Model Release', url: 'https://z.ai/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/zai-org/GLM-5' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/glm-5' },
     ],
   },
   {
@@ -387,8 +419,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Open Weights',
     summary: 'Sparse MoE paired with linear-attention Gated Delta Networks, activating only 17B parameters across 1M context.',
     sources: [
-      { label: 'Qwen Blog', url: 'https://qwen.ai/' },
-      { label: 'Hugging Face', url: 'https://huggingface.co/Qwen' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/Qwen/Qwen3.5-397B-A17B' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen3-5-397b-a17b' },
     ],
   },
   {
@@ -404,8 +436,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Open (MIT)',
     summary: 'Pushed open-weight coding and science (~90.1% GPQA Diamond, ~80.6% SWE-bench Verified) with 1M context.',
     sources: [
-      { label: 'DeepSeek Releases', url: 'https://www.deepseek.com/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/deepseek-v4-pro' },
     ],
   },
   {
@@ -413,6 +444,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2026-07-15',
     lab: 'kimi',
     model: 'Kimi K3',
+    shortLabel: 'Kimi K3',
+    landmark: true,
     index: 57,
     indexBasis: 'AA v5.1',
     openWeights: true,
@@ -421,8 +454,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Open Weights',
     summary: 'First open 3T-class model family; narrowed the gap between open weights and closed frontier to a few points.',
     sources: [
-      { label: 'Moonshot Kimi', url: 'https://www.kimi.com/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/moonshotai/Kimi-K3' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/kimi-k3' },
     ],
   },
   {
@@ -438,8 +471,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Frontier API',
     summary: 'Vaulted xAI back into the global top tier on agentic coding and GDPval-AA knowledge work.',
     sources: [
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
-      { label: 'xAI News', url: 'https://x.ai/' },
+      { label: 'xAI Post', url: 'https://x.ai/news/grok-4-6' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/grok-4-6' },
     ],
   },
   {
@@ -455,8 +488,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Frontier API',
     summary: 'Following Gemini 4 Argon and Carbon, Neon broke Google out of its lull with top-tier reasoning and 1M+ multimodal context.',
     sources: [
-      { label: 'Google DeepMind', url: 'https://deepmind.google/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-4-neon' },
     ],
   },
   {
@@ -472,8 +504,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Frontier API',
     summary: 'Rapid Astra 6.2 -> 6.3 cadence setting new watermarks in code migration (~89.6% Vals) and agentic engineering.',
     sources: [
-      { label: 'OpenAI News', url: 'https://openai.com/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'OpenAI Post', url: 'https://openai.com/index/introducing-gpt-6-3-astra/' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gpt-6-3-astra' },
     ],
   },
   {
@@ -489,9 +521,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: '$0.21 / $0.60',
     summary: 'Open-weight 1M-context MoE hitting 77% internal monorepo pass@1 and 40.4 AA Index at ultra-low cost, rivaling DeepSeek Flash.',
     sources: [
-      { label: 'Mistral AI Blog', url: 'https://mistral.ai/' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
-      { label: 'Hugging Face', url: 'https://huggingface.co/mistralai' },
+      { label: 'Mistral Announcement', url: 'https://mistral.ai/news/mistral-5' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview' },
     ],
   },
   {
@@ -499,6 +530,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     date: '2026-12-21',
     lab: 'anthropic',
     model: 'Claude Opus 5.6',
+    shortLabel: 'Opus 5.6',
+    landmark: true,
     index: 64.8,
     indexBasis: 'AA v5.1',
     openWeights: false,
@@ -507,8 +540,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     pricePerM: 'Frontier API',
     summary: 'Captured #1 on Artificial Analysis Intelligence Index v5.1 (~64.8) with ~73% on Terminal-Bench 4.1.',
     sources: [
-      { label: 'Anthropic News', url: 'https://www.anthropic.com/news' },
-      { label: 'Artificial Analysis', url: 'https://artificialanalysis.ai/' },
+      { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-opus-5-6' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/claude-opus-5-6' },
     ],
   },
 ];
@@ -547,7 +580,7 @@ export const TIMED_RELEASES: readonly TimedRelease[] = RELEASES.map((r) => ({
   t: dateToT(r.date),
 })).sort((a, b) => a.t - b.t);
 
-// Build piecewise-linear monotonically rising frontier envelopes (overall & open-weights)
+// Build monotonically rising frontier envelopes (overall & open-weights)
 function buildEnvelope(items: readonly TimedRelease[], baselineScore: number): Array<[number, number]> {
   const pts: Array<[number, number]> = [[0, baselineScore]];
   let peak = baselineScore;
@@ -581,6 +614,14 @@ function sampleEnvelope(pts: readonly [number, number][], t: number): number {
   return pts[pts.length - 1][1];
 }
 
+export function frontierIndexAt(t: number): number {
+  return sampleEnvelope(FRONTIER_ENV, t);
+}
+
+export function openIndexAt(t: number): number {
+  return sampleEnvelope(OPEN_ENV, t);
+}
+
 // Smooth Gaussian-filtered frontier spine so the 3D golden trajectory sweeps fluidly
 // while staying strictly faithful to the underlying capability envelope.
 export function smoothFrontierAt(t: number): number {
@@ -596,12 +637,43 @@ export function smoothFrontierAt(t: number): number {
   return sum / wSum;
 }
 
-export function frontierIndexAt(t: number): number {
-  return sampleEnvelope(FRONTIER_ENV, t);
+// Per-lab best published capability score at time t (used to drive each lab's
+// radial distance from the golden core: gap = 0 hugs the core, larger gap orbits wider).
+const LAB_RELEASES: Record<LabId, readonly TimedRelease[]> = Object.fromEntries(
+  LAB_ORDER.map((id) => [id, TIMED_RELEASES.filter((r) => r.lab === id)]),
+) as unknown as Record<LabId, readonly TimedRelease[]>;
+
+export function labFirstReleaseT(lab: LabId): number {
+  return LAB_RELEASES[lab][0]?.t ?? 0;
 }
 
-export function openIndexAt(t: number): number {
-  return sampleEnvelope(OPEN_ENV, t);
+export function labIndexAt(lab: LabId, t: number): number {
+  const list = LAB_RELEASES[lab];
+  if (!list.length) return 10;
+  if (t <= list[0].t) return Math.max(8, list[0].index - 14);
+  let best = list[0].index;
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (r.t <= t) {
+      best = Math.max(best, r.index);
+    } else {
+      // Gently ramp into an upcoming release in the ~3 weeks before launch for smooth tubes
+      const prev = list[i - 1];
+      const rampStart = Math.max(prev.t, r.t - 0.025);
+      if (t > rampStart) {
+        const k = (t - rampStart) / Math.max(0.001, r.t - rampStart);
+        const s = k * k * (3 - 2 * k);
+        best = best + Math.max(0, r.index - best) * s;
+      }
+      break;
+    }
+  }
+  return best;
+}
+
+/** Real capability gap to #1 SOTA frontier at time t (>= 0). */
+export function labGapToFrontierAt(lab: LabId, t: number): number {
+  return Math.max(0, frontierIndexAt(t) - labIndexAt(lab, t));
 }
 
 export const YEAR_TICKS: ReadonlyArray<{ label: string; t: number }> = [
