@@ -271,6 +271,98 @@ await page.click('#sound-toggle');
 await desktop.close();
 
 // ===========================================================================
+// 1c. Helix Research Mode (Cycle <-> Helix morph, presets, scrub, solo filter)
+// ===========================================================================
+group('Helix Research Mode');
+const helixCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+const hPage = await helixCtx.newPage();
+wire(hPage, 'helix');
+await hPage.goto(URL, { waitUntil: 'load' });
+await hPage.waitForFunction(() => window.__orbit && window.__orbit.scene);
+await hPage.waitForTimeout(450);
+
+// Switch to Helix mode via top-right Cycle | Helix control
+await hPage.click('#mode-helix');
+await hPage.waitForFunction(
+  () => window.__orbit.mode === 'helix' && Math.abs(window.__orbit.motion.elevation - 0.24) < 0.04,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(350);
+const h1 = await hPage.evaluate(() => ({
+  mode: window.__orbit.mode,
+  elev: window.__orbit.motion.elevation,
+  yaw: window.__orbit.motion.yaw,
+  model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+  sources: document.querySelectorAll('.helix-source').length,
+  legendCount: document.querySelectorAll('.helix-leg-btn').length,
+  helixVisible: getComputedStyle(document.getElementById('helix-ui')).visibility === 'visible',
+}));
+check('Helix toggle morphs camera to 3/4 vortex', h1.mode === 'helix' && h1.helixVisible && near(h1.elev, 0.24, 0.05), `elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`);
+check('research card displays latest milestone with clickable sources', h1.model.includes('Opus 5.6') && h1.sources >= 2, `${h1.model} (${h1.sources} sources)`);
+check('all 9 labs appear in legend (incl. Kimi, GLM, Mistral)', h1.legendCount === 9, `${h1.legendCount} labs`);
+await hPage.screenshot({ path: `${SHOTS}/10-helix-vortex.png` });
+
+// Switch to Side Scaling preset
+await hPage.click('[data-cam="side"]');
+await hPage.waitForFunction(
+  () => Math.abs(window.__orbit.motion.yaw) < 0.05 && Math.abs(window.__orbit.motion.elevation - 0.06) < 0.04,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(250);
+await hPage.screenshot({ path: `${SHOTS}/11-helix-side.png` });
+check('Side Scaling camera preset aligns perpendicular to scaling spine', true);
+
+// Switch to Head-on preset
+await hPage.click('[data-cam="headon"]');
+await hPage.waitForFunction(
+  () => Math.abs(window.__orbit.motion.yaw - Math.PI / 2) < 0.06,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(250);
+await hPage.screenshot({ path: `${SHOTS}/12-helix-headon.png` });
+check('Head-on camera preset looks straight down the time axis', true);
+
+// Return to 3/4 vortex and scrub timeline back to ~Jan 2025
+await hPage.click('[data-cam="vortex"]');
+await hPage.waitForTimeout(650);
+const curveBox = await hPage.locator('#helix-curve').boundingBox();
+await hPage.mouse.click(curveBox.x + curveBox.width * 0.49, curveBox.y + curveBox.height * 0.5);
+await hPage.waitForTimeout(250);
+const scrubbed = await hPage.evaluate(() => ({
+  t: window.__orbit.scene.helixState().t,
+  date: document.getElementById('helix-date')?.textContent?.trim() ?? '',
+  model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+}));
+check('scrubbing scaling curve updates timeline date and 3D wavefront', scrubbed.t > 0.35 && scrubbed.t < 0.65 && /2025/.test(scrubbed.date), `t=${fmt(scrubbed.t)} date=${scrubbed.date} model=${scrubbed.model}`);
+await hPage.screenshot({ path: `${SHOTS}/13-helix-scrubbed.png` });
+
+// Scrub back to end and solo Mistral in the legend
+await hPage.mouse.click(curveBox.x + curveBox.width * 0.99, curveBox.y + curveBox.height * 0.5);
+await hPage.waitForTimeout(150);
+await hPage.click('.helix-leg-btn[data-lab="mistral"]');
+await hPage.waitForTimeout(200);
+const mistralSolo = await hPage.evaluate(() => ({
+  solo: window.__orbit.scene.helixState().soloLab,
+  model: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+}));
+check('clicking Mistral in legend solos Mistral helix and selects Mistral 5 Flash', mistralSolo.solo === 'mistral' && mistralSolo.model.includes('Mistral 5 Flash'), `${mistralSolo.solo}: ${mistralSolo.model}`);
+
+// Switch back to Cycle mode cleanly
+await hPage.click('#mode-cycle');
+await hPage.waitForFunction(
+  () => window.__orbit.mode === 'cycle' && Math.abs(window.__orbit.motion.elevation - 1.22) < 0.04,
+  null,
+  { timeout: 4000 },
+);
+await hPage.waitForTimeout(300);
+const backToCycle = await snapshot(hPage);
+check('returning to Cycle mode restores top-down view and all 10 captions', backToCycle.captions.filter((c) => c.visible).length === 10 && near(backToCycle.elev, HOME_ELEV, 0.04), `elev=${fmt(backToCycle.elev)}`);
+await helixCtx.close();
+
+// ===========================================================================
 // 1b. Shared #pin=x,z URL in a fresh browser context
 // ===========================================================================
 group('Shared pin URL');

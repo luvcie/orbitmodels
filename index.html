@@ -18,7 +18,11 @@
       <div id="label-layer" aria-hidden="true"></div>
 
       <header class="masthead">
-        <div class="controls" role="group" aria-label="Playback">
+        <div class="controls" role="group" aria-label="View and playback">
+          <div class="mode-switch" role="group" aria-label="View mode">
+            <button id="mode-cycle" class="mode-btn is-active" type="button" aria-pressed="true">Cycle</button>
+            <button id="mode-helix" class="mode-btn" type="button" aria-pressed="false">Helix</button>
+          </div>
           <button id="pause-toggle" class="switch" type="button" aria-pressed="false" aria-label="Pause" title="Pause">
             <span class="switch-glyph pause-glyph" aria-hidden="true"><i></i><i></i></span>
           </button>
@@ -31,6 +35,8 @@
       <nav id="phase-rail" class="phase-rail" aria-label="Stations on the revolution"></nav>
 
       <div id="pin" class="pin" aria-hidden="true"></div>
+
+      <div id="helix-ui" class="helix-ui" aria-hidden="true"></div>
 
       <div id="tip" class="tip" role="status" aria-live="polite"></div>
 

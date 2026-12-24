@@ -20,6 +20,7 @@ export interface MotionState {
   dragMoved: number;
   reduced: boolean;
   paused: boolean;
+  mode: 'cycle' | 'helix';
 }
 
 export function createMotionState(): MotionState {
@@ -39,5 +40,6 @@ export function createMotionState(): MotionState {
     dragMoved: 0,
     reduced,
     paused: false,
+    mode: 'cycle',
   };
 }

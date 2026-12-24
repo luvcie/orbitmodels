@@ -3,6 +3,7 @@
 // return home. Touch: one finger orbits, two fingers pinch-zoom and pan.
 import type { MotionState } from './motion';
 import {
+  HELIX_MIN_ELEV,
   HOME_ELEV,
   MAX_ELEV,
   MIN_ELEV,
@@ -10,9 +11,21 @@ import {
   homeYaw,
 } from './orbitSystem';
 
+export interface CameraTarget {
+  yaw: number;
+  elev: number;
+  depth?: number;
+  panX?: number;
+  panY?: number;
+}
+
 export interface OrbitController {
-  /** Ease (or snap, for reduced motion / instant) back to the home view. */
+  /** Ease (or snap, for reduced motion / instant) back to the active mode's home view. */
   reset(instant?: boolean): void;
+  /** Smoothly fly the camera to a target pose (used for mode morphs & helix presets). */
+  flyTo(target: CameraTarget, dur?: number, instant?: boolean): void;
+  /** Override the home pose returned to by reset() (pass null for default Cycle home). */
+  setHomePose(pose: CameraTarget | null): void;
   /** Advance inertia / zoom / pan easing by one frame (called by scene's single rAF). */
   step(now: number): void;
   dispose(): void;
@@ -40,6 +53,10 @@ interface Tween {
   panX: number;
   panY: number;
   toYaw: number;
+  toElev: number;
+  toDepth: number;
+  toPanX: number;
+  toPanY: number;
 }
 
 const TAU = Math.PI * 2;
@@ -88,6 +105,7 @@ export function createOrbit(motion: MotionState): OrbitController {
   let touched = false;
   let drag: Drag | null = null;
   let tween: Tween | null = null;
+  let customHome: CameraTarget | null = null;
 
   // Active touch points, for one-finger orbit and two-finger pinch-zoom.
   const touches = new Map<number, { x: number; y: number }>();
@@ -97,14 +115,15 @@ export function createOrbit(motion: MotionState): OrbitController {
   let lastTap = { t: 0, x: 0, y: 0 };
 
   const homeYawNow = () => homeYaw({ width: window.innerWidth, height: window.innerHeight });
+  const minElevNow = () => (motion.mode === 'helix' ? HELIX_MIN_ELEV : MIN_ELEV);
 
   // Captions are buttons that sit right on the diagram. A drag that starts on
-  // one must still move the camera, so only real chrome (Pause / Sound) blocks
-  // the pointer. A click after a real drag is swallowed below.
+  // one must still move the camera, so only real chrome (Pause / Sound / Helix UI)
+  // blocks the pointer. A click after a real drag is swallowed below.
   const isUi = (target: EventTarget | null): boolean =>
-    target instanceof Element && !!target.closest('.controls, .pin, a');
+    target instanceof Element && !!target.closest('.controls, .pin, .helix-ui, a');
   const isControl = (target: EventTarget | null): boolean =>
-    target instanceof Element && !!target.closest('.controls');
+    target instanceof Element && !!target.closest('.controls, .helix-ui');
 
   const syncCursor = () => {
     if (!app) return;
@@ -293,15 +312,16 @@ export function createOrbit(motion: MotionState): OrbitController {
     // Grab the turntable: dragging right swings the world right (camera left),
     // dragging down tilts the top of the system toward the viewer.
     const dYaw = -dx * ky;
+    const minElev = minElevNow();
     const rawElev = motion.elevation + dy * ke;
-    const nextElev = clamp(rawElev, MIN_ELEV, MAX_ELEV);
+    const nextElev = clamp(rawElev, minElev, MAX_ELEV);
     const dElev = nextElev - motion.elevation;
     motion.yaw += dYaw;
     motion.elevation = nextElev;
     // Velocity tracker for release inertia (smoothed, in rad/s).
     velYaw = clamp(velYaw * 0.4 + (dYaw / dt) * 0.6, -MAX_SPIN_YAW, MAX_SPIN_YAW);
     velElev = clamp(velElev * 0.4 + (dElev / dt) * 0.6, -MAX_SPIN_ELEV, MAX_SPIN_ELEV);
-    if (nextElev <= MIN_ELEV || nextElev >= MAX_ELEV) {
+    if (nextElev <= minElev || nextElev >= MAX_ELEV) {
       if (Math.sign(velElev) === Math.sign(dElev) || dElev === 0) velElev = 0;
     }
   };
@@ -450,38 +470,42 @@ export function createOrbit(motion: MotionState): OrbitController {
 
   const onResize = () => {
     if (!touched && !drag && !tween && !pinch) {
-      depthTarget = 0;
-      panXTarget = 0;
-      panYTarget = 0;
-      motion.yaw = homeYawNow();
-      motion.elevation = HOME_ELEV;
-      motion.depth = 0;
-      motion.panX = 0;
-      motion.panY = 0;
+      const target = customHome ?? { yaw: homeYawNow(), elev: HOME_ELEV, depth: 0, panX: 0, panY: 0 };
+      depthTarget = target.depth ?? 0;
+      panXTarget = target.panX ?? 0;
+      panYTarget = target.panY ?? 0;
+      motion.yaw = target.yaw;
+      motion.elevation = target.elev;
+      motion.depth = depthTarget;
+      motion.panX = panXTarget;
+      motion.panY = panYTarget;
     }
   };
 
-  function reset(instant = motion.reduced) {
-    const toYaw = homeYawNow();
+  function flyTo(target: CameraTarget, dur = RESET_MS, instant = motion.reduced) {
+    const toYaw = target.yaw;
+    const toElev = clamp(target.elev, minElevNow(), MAX_ELEV);
+    const toDepth = clamp(target.depth ?? 0, -1, 1);
+    const toPanX = clamp(target.panX ?? 0, -PAN_LIMIT, PAN_LIMIT);
+    const toPanY = clamp(target.panY ?? 0, -PAN_LIMIT, PAN_LIMIT);
     velYaw = 0;
     velElev = 0;
     pinch = null;
-    touched = false;
-    depthTarget = 0;
-    panXTarget = 0;
-    panYTarget = 0;
+    depthTarget = toDepth;
+    panXTarget = toPanX;
+    panYTarget = toPanY;
     if (instant) {
       tween = null;
       motion.yaw = toYaw;
-      motion.elevation = HOME_ELEV;
-      motion.depth = 0;
-      motion.panX = 0;
-      motion.panY = 0;
+      motion.elevation = toElev;
+      motion.depth = toDepth;
+      motion.panX = toPanX;
+      motion.panY = toPanY;
       return;
     }
     tween = {
       t0: performance.now(),
-      dur: RESET_MS,
+      dur,
       yaw: motion.yaw,
       elev: motion.elevation,
       depth: motion.depth,
@@ -489,7 +513,21 @@ export function createOrbit(motion: MotionState): OrbitController {
       panY: motion.panY,
       // Unwind by the short way round.
       toYaw: toYaw + Math.round((motion.yaw - toYaw) / TAU) * TAU,
+      toElev,
+      toDepth,
+      toPanX,
+      toPanY,
     };
+  }
+
+  function setHomePose(pose: CameraTarget | null) {
+    customHome = pose;
+  }
+
+  function reset(instant = motion.reduced) {
+    touched = false;
+    const target = customHome ?? { yaw: homeYawNow(), elev: HOME_ELEV, depth: 0, panX: 0, panY: 0 };
+    flyTo(target, RESET_MS, instant);
   }
 
   // --------------------------------------------------------------- frame tick
@@ -505,16 +543,17 @@ export function createOrbit(motion: MotionState): OrbitController {
       const t = reduced ? 1 : clamp((now - tween.t0) / tween.dur, 0, 1);
       const k = ease(t);
       motion.yaw = tween.yaw + (tween.toYaw - tween.yaw) * k;
-      motion.elevation = tween.elev + (HOME_ELEV - tween.elev) * k;
-      motion.depth = tween.depth + (0 - tween.depth) * k;
-      motion.panX = tween.panX + (0 - tween.panX) * k;
-      motion.panY = tween.panY + (0 - tween.panY) * k;
+      motion.elevation = tween.elev + (tween.toElev - tween.elev) * k;
+      motion.depth = tween.depth + (tween.toDepth - tween.depth) * k;
+      motion.panX = tween.panX + (tween.toPanX - tween.panX) * k;
+      motion.panY = tween.panY + (tween.toPanY - tween.panY) * k;
       if (t >= 1) {
         motion.yaw = ((tween.toYaw % TAU) + TAU) % TAU;
-        motion.elevation = HOME_ELEV;
-        motion.depth = 0;
-        motion.panX = 0;
-        motion.panY = 0;
+        if (motion.yaw > Math.PI) motion.yaw -= TAU;
+        motion.elevation = tween.toElev;
+        motion.depth = tween.toDepth;
+        motion.panX = tween.toPanX;
+        motion.panY = tween.toPanY;
         tween = null;
       }
     } else {
@@ -523,8 +562,9 @@ export function createOrbit(motion: MotionState): OrbitController {
         const decay = Math.exp(-dt / INERTIA_TAU);
         const travel = (1 - decay) * INERTIA_TAU;
         motion.yaw += velYaw * travel;
+        const minElev = minElevNow();
         const rawElev = motion.elevation + velElev * travel;
-        const nextElev = clamp(rawElev, MIN_ELEV, MAX_ELEV);
+        const nextElev = clamp(rawElev, minElev, MAX_ELEV);
         if (nextElev !== rawElev) velElev = 0;
         motion.elevation = nextElev;
         velYaw *= decay;
@@ -569,6 +609,8 @@ export function createOrbit(motion: MotionState): OrbitController {
 
   return {
     reset,
+    flyTo,
+    setHomePose,
     step,
     dispose() {
       window.removeEventListener('pointerdown', onDown);

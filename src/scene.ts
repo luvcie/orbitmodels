@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import icons from './generated/icons.json';
 import type { MotionState } from './motion';
+import { TIMED_RELEASES, type TimedRelease } from './data/releases';
+import { createHelixLayer, type BrandIconKind, type HelixState } from './helix';
 import {
   CAMERA_FOV,
   DEEPSEEK_CX,
@@ -77,7 +79,7 @@ function glowTexture(innerRgba: string, midRgba: string, size = 256): THREE.Canv
 }
 
 function makeBrandTexture(
-  kind: 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'grok',
+  kind: BrandIconKind,
   size = 256,
   isLandmark = false,
 ): THREE.CanvasTexture {
@@ -88,13 +90,16 @@ function makeBrandTexture(
   const half = size / 2;
 
   // Subtle ambient halo baked softly behind the crisp glyph so it pops off deep space.
-  const haloSpec: Record<typeof kind, [string, string]> = {
+  const haloSpec: Record<BrandIconKind, [string, string]> = {
     openai: ['rgba(245,241,230,0.26)', 'rgba(210,220,245,0.06)'],
     claude: ['rgba(232,139,97,0.34)', 'rgba(217,119,87,0.08)'],
     gemini: ['rgba(155,114,203,0.34)', 'rgba(66,133,244,0.09)'],
     deepseek: ['rgba(94,160,255,0.36)', 'rgba(60,120,240,0.10)'],
     qwen: ['rgba(148,132,255,0.32)', 'rgba(105,80,239,0.08)'],
     grok: ['rgba(235,240,250,0.28)', 'rgba(140,170,220,0.06)'],
+    kimi: ['rgba(70,211,190,0.34)', 'rgba(38,166,154,0.09)'],
+    glm: ['rgba(242,193,78,0.34)', 'rgba(210,152,44,0.08)'],
+    mistral: ['rgba(255,111,76,0.36)', 'rgba(245,158,11,0.09)'],
   };
   const [h0, h1] = haloSpec[kind];
   const halo = ctx.createRadialGradient(half, half, size * 0.05, half, half, half * 0.96);
@@ -170,6 +175,24 @@ function makeBrandTexture(
   } else if (kind === 'grok') {
     // Official xAI Grok black-hole singularity emblem on a clean transparent background.
     drawSimpleIcon('grok', '#f5f6fa', 0.68);
+  } else if (kind === 'kimi') {
+    const grad = ctx.createLinearGradient(half - size * 0.3, half - size * 0.3, half + size * 0.3, half + size * 0.3);
+    grad.addColorStop(0, '#9bf5e6');
+    grad.addColorStop(0.5, '#46d3be');
+    grad.addColorStop(1, '#259d90');
+    drawSimpleIcon('kimi', grad, 0.66);
+  } else if (kind === 'glm') {
+    const grad = ctx.createLinearGradient(half - size * 0.3, half - size * 0.3, half + size * 0.3, half + size * 0.3);
+    grad.addColorStop(0, '#ffe399');
+    grad.addColorStop(0.5, '#e7c454');
+    grad.addColorStop(1, '#c48f2a');
+    drawSimpleIcon('glm', grad, 0.64);
+  } else if (kind === 'mistral') {
+    const grad = ctx.createLinearGradient(half, half - size * 0.32, half, half + size * 0.32);
+    grad.addColorStop(0, '#ffd452');
+    grad.addColorStop(0.5, '#ff8a3d');
+    grad.addColorStop(1, '#e84830');
+    drawSimpleIcon('mistral', grad, 0.66);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -319,6 +342,8 @@ export interface SceneHandle {
   pinWorld(): Vec3 | null;
   /** Place the pin at a 3D world point, or pass null to return it to the bottom-right dock. */
   setPinWorld(pos: Vec3 | null): void;
+  helixState(): HelixState;
+  setHelixState(patch: Partial<HelixState>): void;
   debugStage(): StageDebug;
   qwenTagRects(): Array<{
     label: string;
@@ -342,6 +367,7 @@ export function createScene(
     onHover: (id: BodyId | null) => void;
     onSelect: (id: BodyId | null) => void;
     onStation: (index: number) => void;
+    onHelixSelect?: (release: TimedRelease) => void;
   },
 ): SceneHandle {
   const renderer = new THREE.WebGLRenderer({
@@ -532,8 +558,13 @@ export function createScene(
 
   // ---- Orbital rings: ALL 11 curved tubes + 11 arrowheads merged into 1 draw call,
   // and all 3 faint continuous guide rings merged into 1 LineSegments draw call.
+  // All Cycle-only 3D objects live under cycleGroup so switching to Helix mode
+  // cleanly hides them in one call while keeping the starfield and golden core alive.
+  const cycleGroup = new THREE.Group();
+  scene.add(cycleGroup);
+
   const tracksGroup = new THREE.Group();
-  scene.add(tracksGroup);
+  cycleGroup.add(tracksGroup);
   const trackBuilder: TrackBuilder = { pos: [], col: [], idx: [] };
   const guideVerts: number[] = [];
   const guideColors: number[] = [];
@@ -627,7 +658,7 @@ export function createScene(
   // (Asteroid belt uses 260 rocky asteroids + 240 stardust motes for an organic cosmic stream.)
 
   // ---- Station landmarks (crisp brand emblems anchored at meme stations)
-  const texCache = {
+  const texCache: Record<BrandIconKind, THREE.CanvasTexture> & { openaiMark: THREE.CanvasTexture } = {
     openai: makeBrandTexture('openai', 256, false),
     openaiMark: makeBrandTexture('openai', 256, true),
     claude: makeBrandTexture('claude', 256, false),
@@ -635,6 +666,19 @@ export function createScene(
     deepseek: makeBrandTexture('deepseek', 256, false),
     qwen: makeBrandTexture('qwen', 256, false),
     grok: makeBrandTexture('grok', 256, false),
+    kimi: makeBrandTexture('kimi', 256, false),
+    glm: makeBrandTexture('glm', 256, false),
+    mistral: makeBrandTexture('mistral', 256, false),
+  };
+
+  // ---- 3D Helical Vortex layer (hidden in Cycle mode, unfurls smoothly in Helix mode)
+  const helixLayer = createHelixLayer(texCache);
+  scene.add(helixLayer.group);
+  const helixState: HelixState = {
+    t: 1,
+    geometry: 'ascending',
+    selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
+    soloLab: null,
   };
 
   const landmarkSprites: Array<{ stationIndex: number; sprite: THREE.Sprite; baseScale: number; kind: string }> = [];
@@ -659,7 +703,7 @@ export function createScene(
     sp.position.set(st.landmark.pos.x, st.landmark.pos.y, st.landmark.pos.z);
     sp.scale.setScalar(st.landmark.scale);
     sp.renderOrder = 3;
-    scene.add(sp);
+    cycleGroup.add(sp);
     landmarkSprites.push({ stationIndex: idx, sprite: sp, baseScale: st.landmark.scale, kind: st.landmark.icon });
   });
 
@@ -689,7 +733,7 @@ export function createScene(
     });
     const points = new THREE.Points(geo, mat);
     points.renderOrder = 2;
-    scene.add(points);
+    cycleGroup.add(points);
     return { points, pos, geo, count };
   }
 
@@ -699,7 +743,7 @@ export function createScene(
   );
   dsLive.scale.setScalar(15.5);
   dsLive.renderOrder = 6;
-  scene.add(dsLive);
+  cycleGroup.add(dsLive);
 
   const dsComa = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -712,7 +756,7 @@ export function createScene(
   );
   dsComa.scale.setScalar(26);
   dsComa.renderOrder = 5;
-  scene.add(dsComa);
+  cycleGroup.add(dsComa);
 
   const dsTrailMain = buildTrail(90, '#7eb8ff', 4.6, 0.92);
   const dsTrailDust = buildTrail(80, '#d2e8ff', 2.6, 0.58);
@@ -739,7 +783,7 @@ export function createScene(
       }),
     );
     line.renderOrder = 4;
-    scene.add(line);
+    cycleGroup.add(line);
     return { geo, arr, segs, offset: sp.offset };
   });
 
@@ -749,7 +793,7 @@ export function createScene(
   );
   gemLive.scale.setScalar(13.8);
   gemLive.renderOrder = 6;
-  scene.add(gemLive);
+  cycleGroup.add(gemLive);
 
   const gemComa = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -762,7 +806,7 @@ export function createScene(
   );
   gemComa.scale.setScalar(24);
   gemComa.renderOrder = 5;
-  scene.add(gemComa);
+  cycleGroup.add(gemComa);
 
   const gemTrail = buildTrail(64, '#f5c074', 3.6, 0.82);
 
@@ -772,7 +816,7 @@ export function createScene(
   );
   gptLive.scale.setScalar(10.2);
   gptLive.renderOrder = 6;
-  scene.add(gptLive);
+  cycleGroup.add(gptLive);
   const gptTrail = buildTrail(34, '#f2ead8', 2.2, 0.56);
 
   const claudeLive = new THREE.Sprite(
@@ -780,7 +824,7 @@ export function createScene(
   );
   claudeLive.scale.setScalar(11.4);
   claudeLive.renderOrder = 6;
-  scene.add(claudeLive);
+  cycleGroup.add(claudeLive);
   const claudeTrail = buildTrail(34, '#f09468', 2.4, 0.62);
 
   // ---- Qwen Asteroid Belt (7 growing Qwen icons + 260 flowing 3D rocky asteroids + violet dust)
@@ -791,7 +835,7 @@ export function createScene(
     );
     sp.scale.setScalar(QWEN_MODELS[i].scale);
     sp.renderOrder = 5;
-    scene.add(sp);
+    cycleGroup.add(sp);
     qwenSprites.push(sp);
   }
 
@@ -889,7 +933,7 @@ export function createScene(
   });
   const rocks = new THREE.Mesh(rockGeo, rockMat);
   rocks.frustumCulled = false;
-  scene.add(rocks);
+  cycleGroup.add(rocks);
 
   // Belt stardust motes
   const beltDustCount = 240;
@@ -915,7 +959,7 @@ export function createScene(
       blending: THREE.AdditiveBlending,
     }),
   );
-  scene.add(beltDust);
+  cycleGroup.add(beltDust);
 
   // ---- Grok Observation Satellite (authentic Grok emblem + solar arrays + tracking radar dish)
   const satellite = new THREE.Group();
@@ -1009,7 +1053,7 @@ export function createScene(
     beacon.position.set(-2.4, 2.4, 2.1);
     satellite.add(beacon);
   }
-  scene.add(satellite);
+  cycleGroup.add(satellite);
 
   // ---------------------------------------------------------------------------
   // DOM Overlay Elements (3D-anchored, GPU-composited, zero reflow per frame!)
@@ -1041,7 +1085,7 @@ export function createScene(
   );
   dropRing.rotation.x = -Math.PI / 2;
   dropRing.visible = false;
-  scene.add(dropRing);
+  cycleGroup.add(dropRing);
 
   const PIN_STORAGE_KEY = 'orbitmodels.pin.v1';
   const raycaster = new THREE.Raycaster();
@@ -1104,6 +1148,7 @@ export function createScene(
   };
 
   const onHashChange = () => {
+    if (window.location.hash === '#helix') return;
     pinWorldPos = parsePinFromLocation();
     syncPinClasses();
   };
@@ -1313,6 +1358,15 @@ export function createScene(
     });
   });
 
+  // 4 subtle 3D-anchored year labels visible only in Helix mode
+  const helixYearEls = helixLayer.yearAnchors().map((yr) => {
+    const el = document.createElement('div');
+    el.className = 'label-year';
+    el.textContent = yr.label;
+    labelLayer.appendChild(el);
+    return { label: yr.label, el };
+  });
+
   // ---------------------------------------------------------------------------
   // Stage & Resize
   // ---------------------------------------------------------------------------
@@ -1509,14 +1563,60 @@ export function createScene(
       meteorMat.opacity = 0;
     }
 
-    // ---- Solar core subtle breathing & rotation
+    // ---- Solar core subtle breathing & rotation (glides cleanly between Cycle hub & Helix wavefront)
+    const isHelix = motion.mode === 'helix';
+    cycleGroup.visible = !isHelix;
+    const coreTarget = isHelix ? helixLayer.corePositionAt(helixState.t) : { x: HUB_X, y: 1.2, z: HUB_Z };
+    const coreLerp = motion.reduced ? 1 : 1 - Math.exp(-dt * 11);
+    coreGroup.position.x += (coreTarget.x - coreGroup.position.x) * coreLerp;
+    coreGroup.position.y += (coreTarget.y - coreGroup.position.y) * coreLerp;
+    coreGroup.position.z += (coreTarget.z - coreGroup.position.z) * coreLerp;
+
     const corePulse = 0.5 + 0.5 * Math.sin(time * 1.1);
     sunMat.uniforms.uTime.value = time;
     sunOrb.rotation.y = time * 0.14;
-    coreGlow.material.opacity = 0.78 + corePulse * 0.12;
-    coreGlow.scale.setScalar(27 + corePulse * 3.0);
+    coreGlow.material.opacity = (isHelix ? 0.88 : 0.78) + corePulse * 0.12;
+    coreGlow.scale.setScalar((isHelix ? 34 : 27) + corePulse * 3.0);
+    coreCoronaRing.visible = !isHelix;
     coreCoronaRing.rotation.z = time * 0.12;
     coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
+
+    helixLayer.update(helixState, time, isHelix, camera);
+
+    const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
+      if (el.dataset._tf !== xform) {
+        el.dataset._tf = xform;
+        el.style.transform = xform;
+      }
+      if (el.dataset._op !== op) {
+        el.dataset._op = op;
+        el.style.opacity = op;
+      }
+    };
+
+    if (isHelix) {
+      const anchors = helixLayer.yearAnchors();
+      const headOn = Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - Math.PI / 2)) < 0.25 ||
+        Math.abs(Math.abs(((motion.yaw % TAU) + TAU) % TAU - (Math.PI * 3) / 2)) < 0.25;
+      const dockCutoffY = height - (narrow ? 150 : 162);
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        const proj = project3D(a.pos, pose.homeDist);
+        const clear = proj.onScreen && !headOn && proj.sy < dockCutoffY;
+        const op = !clear ? '0' : a.t <= helixState.t + 0.02 ? '0.62' : '0.22';
+        setLayerStyle(
+          helixYearEls[i].el,
+          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${proj.scale.toFixed(3)})`,
+          op,
+        );
+      }
+      renderer.render(scene, camera);
+      if (hoveredId !== null) {
+        hoveredId = null;
+        setHover(null);
+      }
+      return;
+    }
 
     // ---- DeepSeek live comet + multi-stream plasma tail
     const dsPos = outerPosition(time);
@@ -1669,16 +1769,6 @@ export function createScene(
     // Place all 3D-anchored DOM captions, pin, and labels via GPU transforms
     // (dirty-checked so stationary labels skip redundant DOM style writes)
     // -----------------------------------------------------------------------
-    const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
-      if (el.dataset._tf !== xform) {
-        el.dataset._tf = xform;
-        el.style.transform = xform;
-      }
-      if (el.dataset._op !== op) {
-        el.dataset._op = op;
-        el.style.opacity = op;
-      }
-    };
 
     // 1) Draggable red "You are here" pin (bottom-right dock, dragging, or anchored in 3D space)
     if (pinDrag) {
@@ -1774,6 +1864,17 @@ export function createScene(
   };
   const onClick = (ev: PointerEvent) => {
     if (motion.dragging || motion.dragMoved > 5) return;
+    if (motion.mode === 'helix') {
+      const hit = helixLayer.pickMilestone(
+        ev.clientX,
+        ev.clientY,
+        camera,
+        { left: canvasLeft, top: canvasTop, width: canvasW, height: canvasH },
+        helixState,
+      );
+      if (hit) hooks.onHelixSelect?.(hit);
+      return;
+    }
     const id = pick(ev.clientX, ev.clientY);
     hooks.onSelect(id);
   };
@@ -1800,6 +1901,7 @@ export function createScene(
       pinEl.removeEventListener('pointercancel', onPinUp);
       pinEl.removeEventListener('dblclick', onPinDblClick);
       window.removeEventListener('hashchange', onHashChange);
+      helixLayer.dispose();
       renderer.dispose();
     },
     hoveredBody: () => hoveredId,
@@ -1854,6 +1956,10 @@ export function createScene(
     },
     pinWorld: () => (pinWorldPos ? { ...pinWorldPos } : null),
     setPinWorld,
+    helixState: () => ({ ...helixState }),
+    setHelixState: (patch: Partial<HelixState>) => {
+      Object.assign(helixState, patch);
+    },
     qwenTagRects: () =>
       qwenTagEntries.map((t) => {
         const b = t.el.getBoundingClientRect();

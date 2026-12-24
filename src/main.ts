@@ -4,24 +4,38 @@ import '@fontsource/jetbrains-mono/500.css';
 import './style.css';
 import { createMotionState } from './motion';
 import { createScene } from './scene';
-import { createOrbit } from './orbit';
+import { createOrbit, type CameraTarget } from './orbit';
 import { createSound } from './audio';
 import { BODIES, phaseIndex, type BodyId } from './orbitSystem';
+import { TIMED_RELEASES, type LabId, type TimedRelease } from './data/releases';
+import { createHelixUi, type HelixCamPreset } from './helixUi';
+import type { HelixGeometryMode } from './helix';
 
 const app = document.getElementById('app')!;
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const tip = document.getElementById('tip')!;
 const soundBtn = document.getElementById('sound-toggle') as HTMLButtonElement;
 const pauseBtn = document.getElementById('pause-toggle') as HTMLButtonElement;
+const modeCycleBtn = document.getElementById('mode-cycle') as HTMLButtonElement;
+const modeHelixBtn = document.getElementById('mode-helix') as HTMLButtonElement;
+const helixUiRoot = document.getElementById('helix-ui')!;
 
 const motion = createMotionState();
 const sound = createSound();
+
+const HELIX_CAM_PRESETS: Record<HelixCamPreset, CameraTarget> = {
+  headon: { yaw: Math.PI / 2, elev: 0.05, depth: -0.06, panX: 0, panY: 0 },
+  vortex: { yaw: -0.56, elev: 0.24, depth: 0.06, panX: 14, panY: -4 },
+  side: { yaw: 0, elev: 0.06, depth: 0.04, panX: 12, panY: 0 },
+};
 
 let hovered: BodyId | null = null;
 let frozenPhase = false;
 let railLock = 0;
 let lastPhase = -1;
 let pinnedNow: number | null = null;
+let activeHelixPreset: HelixCamPreset | null = 'vortex';
+let lastFrameNow = performance.now();
 
 // ------------------------------------------------------------ tooltip
 let tipFor: BodyId | null = null;
@@ -66,10 +80,46 @@ function pinPhase(index: number) {
 
 const orbit = createOrbit(motion);
 
+function nearestRelease(t: number, soloLab: LabId | null): TimedRelease {
+  const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
+  let best = pool[0] ?? TIMED_RELEASES[0];
+  let bestD = Infinity;
+  for (const r of pool) {
+    const d = Math.abs(r.t - t);
+    if (d < bestD) {
+      bestD = d;
+      best = r;
+    }
+  }
+  return best;
+}
+
 // ------------------------------------------------------------ scene
 const scene = createScene(canvas, motion, {
   onBeforeFrame(now, simTime) {
+    const dt = Math.min(0.1, Math.max(0, (now - lastFrameNow) / 1000));
+    lastFrameNow = now;
     orbit.step(now);
+
+    if (motion.mode === 'helix') {
+      if (motion.dragging && activeHelixPreset !== null) {
+        activeHelixPreset = null;
+        helixUi.sync(scene.helixState(), null);
+      }
+      if (helixUi.isPlaying() && !motion.paused) {
+        const cur = scene.helixState();
+        let nextT = cur.t + dt * 0.085;
+        if (nextT >= 1) {
+          nextT = 1;
+          helixUi.setPlaying(false);
+        }
+        const nearest = nearestRelease(nextT, cur.soloLab);
+        scene.setHelixState({ t: nextT, selectedId: nearest.id });
+        helixUi.sync(scene.helixState(), activeHelixPreset);
+      }
+      return;
+    }
+
     const pinned = frozenPhase && lastPhase >= 0 ? lastPhase : null;
     const idx = pinned ?? phaseIndex(simTime);
     if (idx !== lastPhase || pinned !== pinnedNow) {
@@ -106,6 +156,95 @@ const scene = createScene(canvas, motion, {
     sound.chime(index);
     pinPhase(index);
   },
+  onHelixSelect(release) {
+    void sound.start();
+    syncSoundUi();
+    const idx = TIMED_RELEASES.findIndex((r) => r.id === release.id);
+    sound.chime(Math.max(0, idx));
+    scene.setHelixState({ selectedId: release.id });
+    helixUi.setCardOpen(true);
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+});
+
+// ------------------------------------------------------------ Helix UI & mode switch
+const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
+  onScrub(t, nearest) {
+    helixUi.setPlaying(false);
+    scene.setHelixState({ t, selectedId: nearest.id });
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+  onSelectRelease(release) {
+    helixUi.setPlaying(false);
+    scene.setHelixState({ t: release.t, selectedId: release.id });
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+    void sound.start();
+    syncSoundUi();
+    sound.chime(TIMED_RELEASES.indexOf(release));
+  },
+  onToggleSolo(lab) {
+    const cur = scene.helixState();
+    const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
+    const nextSel = lab && sel && sel.lab !== lab ? nearestRelease(cur.t, lab).id : cur.selectedId;
+    scene.setHelixState({ soloLab: lab, selectedId: nextSel });
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+  onGeometry(geom: HelixGeometryMode) {
+    scene.setHelixState({ geometry: geom });
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+  onCameraPreset(preset: HelixCamPreset) {
+    activeHelixPreset = preset;
+    orbit.flyTo(HELIX_CAM_PRESETS[preset], 560);
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+  onTogglePlay(on) {
+    if (on && scene.helixState().t >= 0.99) {
+      const first = nearestRelease(0.015, scene.helixState().soloLab);
+      scene.setHelixState({ t: 0.015, selectedId: first.id });
+    }
+    if (on && motion.paused) {
+      motion.paused = false;
+      syncPauseUi();
+    }
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+  },
+});
+
+function setMode(next: 'cycle' | 'helix', instant = motion.reduced) {
+  if (motion.mode === next && app.classList.contains('is-helix') === (next === 'helix')) return;
+  motion.mode = next;
+  const isHelix = next === 'helix';
+  app.classList.toggle('is-helix', isHelix);
+  helixUiRoot.setAttribute('aria-hidden', String(!isHelix));
+  modeCycleBtn.classList.toggle('is-active', !isHelix);
+  modeCycleBtn.setAttribute('aria-pressed', String(!isHelix));
+  modeHelixBtn.classList.toggle('is-active', isHelix);
+  modeHelixBtn.setAttribute('aria-pressed', String(isHelix));
+
+  if (isHelix) {
+    setHoverState(null);
+    activeHelixPreset = 'vortex';
+    orbit.setHomePose(HELIX_CAM_PRESETS.vortex);
+    orbit.flyTo(HELIX_CAM_PRESETS.vortex, 720, instant);
+    helixUi.sync(scene.helixState(), activeHelixPreset);
+    requestAnimationFrame(() => helixUi.redraw());
+  } else {
+    helixUi.setPlaying(false);
+    orbit.setHomePose(null);
+    orbit.reset(instant);
+  }
+}
+
+modeCycleBtn.addEventListener('click', () => {
+  void sound.start();
+  syncSoundUi();
+  setMode('cycle');
+});
+modeHelixBtn.addEventListener('click', () => {
+  void sound.start();
+  syncSoundUi();
+  setMode('helix');
 });
 
 window.addEventListener(
@@ -151,18 +290,29 @@ window.addEventListener('keydown', (ev) => {
   if (ev.code === 'Space' && !(ev.target instanceof HTMLButtonElement)) {
     ev.preventDefault();
     togglePause();
+  } else if ((ev.key === 'h' || ev.key === 'H') && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+    const target = ev.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    setMode(motion.mode === 'helix' ? 'cycle' : 'helix');
   }
 });
 
 // ------------------------------------------------------------ boot
 syncSoundUi();
 syncPauseUi();
+if (window.location.hash === '#helix') {
+  setMode('helix', true);
+}
 
 (window as unknown as { __orbit?: unknown }).__orbit = {
   motion,
   sound,
   scene,
   orbit,
+  setMode,
+  get mode() {
+    return motion.mode;
+  },
   get phase() {
     return lastPhase;
   },

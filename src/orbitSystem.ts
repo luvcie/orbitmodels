@@ -129,6 +129,7 @@ export const ORBIT_PERIOD = DEEPSEEK_PERIOD;
 export const CAMERA_FOV = 38;
 export const HOME_ELEV = 1.22; // ~70 deg: crisp top-down map with natural 3D depth
 export const MIN_ELEV = 0.14; // ~8 deg: dramatic low near-horizon view
+export const HELIX_MIN_ELEV = -0.35; // allow looking slightly upward at the climbing helix
 export const MAX_ELEV = 1.48; // ~85 deg: nearly straight down, never hits gimbal pole
 export const ZOOM_BASE = 2.8; // depth -1..1 scales distance by 0.36x..2.8x
 export const PAN_LIMIT = 96; // generous pan across the full widescreen system
@@ -598,7 +599,8 @@ export function cameraFitDistance(vp: CameraViewport): number {
 export function cameraPose(_time: number, motion: MotionState, vp: CameraViewport): CameraPose {
   const focal = vp.height / 2 / Math.tan((CAMERA_FOV * Math.PI) / 360);
   const yaw = motion.yaw;
-  const elev = clamp(motion.elevation, MIN_ELEV, MAX_ELEV);
+  const minElev = motion.mode === 'helix' ? HELIX_MIN_ELEV : MIN_ELEV;
+  const elev = clamp(motion.elevation, minElev, MAX_ELEV);
 
   const fit = cachedFrameOrbit(vp);
   const dist = fit.dist * Math.pow(ZOOM_BASE, motion.depth);
@@ -609,7 +611,7 @@ export function cameraPose(_time: number, motion: MotionState, vp: CameraViewpor
   const se = Math.sin(elev);
 
   const tx = FIT_CENTER_X + cy * motion.panX - sy * motion.panY;
-  const ty = 1.2;
+  const ty = motion.mode === 'helix' ? 4.0 : 1.2;
   const tz = FIT_CENTER_Z - sy * motion.panX - cy * motion.panY;
 
   motion.worldPerPx = dist / focal;
