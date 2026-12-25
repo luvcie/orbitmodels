@@ -708,9 +708,78 @@ await mPage.waitForFunction(() => window.__orbit && window.__orbit.scene);
 await mPage.waitForTimeout(700);
 const mSnap = await snapshot(mPage);
 check('mobile renders cleanly without console errors', allErrors.length === 0, allErrors.join(' | '));
-check('mobile shows active caption + index', mSnap.captions.some((c) => c.active));
+check(
+  'mobile 430x860 shows all 10 meme captions on 3D orbits',
+  mSnap.captions.filter((c) => c.visible).length === 10 && mSnap.captions.some((c) => c.active),
+  `${mSnap.captions.filter((c) => c.visible).length}/10`,
+);
+{
+  const mBottomLimit = Math.min(mSnap.footRect?.top ?? 830, mSnap.pinRect?.top ?? 830);
+  const mTopLimit = mSnap.mastRect?.bottom ?? 48;
+  const mAllBoxes = [
+    ...mSnap.captions.filter((c) => c.visible),
+    ...mSnap.labels.filter((l) => l.visible),
+  ];
+  const mInBounds = mAllBoxes.every(
+    (b) => b.left >= 0 && b.right <= 430 && b.top >= mTopLimit - 1 && b.bottom <= mBottomLimit + 1,
+  );
+  const mHits = checkTextOverlaps(mSnap);
+  check(
+    'mobile 430x860 all 10 captions + callouts + 7 Qwen tags fit inside viewport bounds',
+    mInBounds && mSnap.qwenTags.filter((q) => q.visible).length === 7,
+    `boxes=${mAllBoxes.length} inBounds=${mInBounds} qwen=${mSnap.qwenTags.filter((q) => q.visible).length}/7`,
+  );
+  check('zero text overlaps at mobile 430x860', mHits.length === 0, mHits.join('; '));
+}
 await mPage.screenshot({ path: `${SHOTS}/09-mobile.png` });
 await mobile.close();
+
+// ===========================================================================
+// 3b. Samsung S22 Mobile Cycle (360x780, dpr=3, touch)
+// ===========================================================================
+group('Mobile Cycle Samsung S22 (360x780)');
+const s22Cycle = await browser.newContext({
+  viewport: { width: 360, height: 780 },
+  deviceScaleFactor: 3,
+  hasTouch: true,
+});
+const s22CyclePage = await s22Cycle.newPage();
+wire(s22CyclePage, 's22-cycle');
+await s22CyclePage.goto(URL, { waitUntil: 'load' });
+await s22CyclePage.waitForFunction(() => window.__orbit && window.__orbit.scene);
+await s22CyclePage.waitForTimeout(700);
+const s22Snap = await snapshot(s22CyclePage);
+check(
+  'Samsung S22 Cycle shows all 10 meme captions on 3D orbits',
+  s22Snap.captions.filter((c) => c.visible).length === 10 && s22Snap.captions.some((c) => c.active),
+  `${s22Snap.captions.filter((c) => c.visible).length}/10`,
+);
+{
+  const s22BottomLimit = Math.min(s22Snap.footRect?.top ?? 750, s22Snap.pinRect?.top ?? 750);
+  const s22TopLimit = s22Snap.mastRect?.bottom ?? 48;
+  const s22AllBoxes = [
+    ...s22Snap.captions.filter((c) => c.visible),
+    ...s22Snap.labels.filter((l) => l.visible),
+  ];
+  const s22OutOfBounds = s22AllBoxes
+    .filter((b) => b.left < 0 || b.right > 360 || b.top < s22TopLimit - 1 || b.bottom > s22BottomLimit + 1)
+    .map((b) => `${(b.text || '').slice(0, 18)}(${fmt(b.left, 0)}..${fmt(b.right, 0)},${fmt(b.top, 0)}..${fmt(b.bottom, 0)})`);
+  const s22Hits = checkTextOverlaps(s22Snap);
+  check(
+    'Samsung S22 Cycle all 10 captions + callouts + 7 Qwen tags fit inside 360x780 safe bounds',
+    s22OutOfBounds.length === 0 && s22Snap.qwenTags.filter((q) => q.visible).length === 7,
+    s22OutOfBounds.length
+      ? `out=[${s22OutOfBounds.join('; ')}] limits=${fmt(s22TopLimit, 0)}..${fmt(s22BottomLimit, 0)}`
+      : `all ${s22AllBoxes.length} labels clean in 0..360 x ${fmt(s22TopLimit, 0)}..${fmt(s22BottomLimit, 0)}`,
+  );
+  check(
+    'zero text overlaps on Samsung S22 Cycle (360x780) across all 10 captions + Revolution + Grok + Qwen Belt + 7 Qwen tags',
+    s22Hits.length === 0,
+    s22Hits.join('; '),
+  );
+}
+await s22CyclePage.screenshot({ path: `${SHOTS}/09b-mobile-s22-cycle.png` });
+await s22Cycle.close();
 
 // ===========================================================================
 // 4. Samsung S22 Mobile Helix (360x780, dpr=3, touch)

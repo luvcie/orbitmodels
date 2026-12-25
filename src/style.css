@@ -1316,79 +1316,36 @@ button {
     padding: 14px var(--margin) 0;
   }
 
-  .phase-rail {
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 2px;
-    padding-bottom: 34px;
+  .phase-step.is-inner .phase-text {
+    font-size: 8.5px;
+    line-height: 1.12;
   }
 
-  .phase-step {
-    position: relative;
-    top: auto;
-    left: auto;
-    transform: none !important;
-    min-width: 30px;
-    min-height: 36px;
-    justify-content: center;
-    opacity: 1 !important;
+  .phase-step.is-mid .phase-text {
+    font-size: 9.5px;
+    line-height: 1.12;
   }
 
-  .phase-step .phase-text {
-    display: none;
-  }
-
-  .phase-step .phase-index {
-    display: block;
-    font-family: var(--mono);
+  .phase-step.is-outer .phase-text {
     font-size: 10.5px;
-    letter-spacing: 0.08em;
-    color: var(--ink-3);
-    padding: 8px 4px;
-  }
-
-  .phase-step.is-active {
-    position: absolute;
-    left: var(--margin);
-    right: var(--margin);
-    bottom: 78px;
-    top: auto;
-    pointer-events: none;
-  }
-
-  .phase-step.is-active .phase-index {
-    color: var(--amber);
-    padding: 0 0 4px;
-  }
-
-  .phase-step.is-active .phase-text {
-    display: block;
-    white-space: normal;
-    font-size: clamp(17px, 4.8vw, 22px);
-    line-height: 1.15;
-    color: var(--ink);
-  }
-
-  .phase-step.is-active .phase-line::after {
-    content: ' ';
+    line-height: 1.14;
   }
 
   .label-plate.is-revolution {
-    font-size: 13px;
+    font-size: 11.5px;
   }
 
   .label-callout.is-grok .callout-main,
   .label-callout.is-grok .callout-sub {
-    font-size: 11px;
+    font-size: 9.5px;
   }
 
   .label-callout.is-belt .callout-main {
-    font-size: 13px;
+    font-size: 11px;
   }
 
   .label-size {
-    font-size: 10.5px;
+    font-size: 9px;
   }
 
   .pin.is-docked {

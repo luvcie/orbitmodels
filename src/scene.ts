@@ -1287,8 +1287,24 @@ export function createScene(
     el.innerHTML = `<span class="phase-index">${String(i + 1).padStart(2, '0')}</span><span class="phase-text">${htmlLines}</span>`;
     el.addEventListener('click', () => hooks.onStation(i));
     railEl.appendChild(el);
-    return { i, st, el };
+    return { i, st, el, baseW: 0, baseH: 0 };
   });
+
+  // Portrait-oriented 3D anchors for narrow mobile screens (home yaw = PI/2,
+  // where -X is up, +X is down, -Z is right, +Z is left) so all 10 captions
+  // distribute cleanly around their rings before the 2D zero-overlap solver runs.
+  const NARROW_STATION_POS: Record<string, Vec3> = {
+    'gpt-release': { x: HUB_X - 15, y: 0.5, z: HUB_Z - 26 },
+    'gpt-limits': { x: HUB_X + 41, y: 0.5, z: HUB_Z - 14 },
+    'claude-lead': { x: HUB_X + 18, y: 0.5, z: HUB_Z + 38 },
+    'gpt-mocked': { x: HUB_X - 38, y: 0.5, z: HUB_Z + 22 },
+    'gemini-stuns': { x: HUB_X + 14, y: 0.5, z: HUB_Z - 66 },
+    'google-woke': { x: HUB_X + 68, y: 0.5, z: HUB_Z - 18 },
+    'gemini-ignored': { x: HUB_X - 10, y: 0.5, z: HUB_Z + 70 },
+    'google-doing': { x: HUB_X - 68, y: 0.5, z: HUB_Z + 12 },
+    'deepseek-throne': { x: -146, y: 0.6, z: 2 },
+    'deepseek-garbage': { x: 164, y: 0.6, z: 2 },
+  };
 
   // Architectural / cosmic diagram labels inked directly in 3D space
   interface WorldLabel {
@@ -1299,6 +1315,8 @@ export function createScene(
     isPlate?: boolean;
     isSize?: boolean;
     baseScale?: number;
+    baseW: number;
+    baseH: number;
   }
 
   const worldLabels: WorldLabel[] = [];
@@ -1326,6 +1344,8 @@ export function createScene(
       isPlate: cfg.isPlate,
       isSize: cfg.isSize,
       baseScale: cfg.baseScale ?? 1,
+      baseW: 0,
+      baseH: 0,
     });
   };
 
@@ -1352,13 +1372,13 @@ export function createScene(
     },
   });
 
-  // "Qwen Asteroid Belt" below-right of the belt
+  // "Qwen Asteroid Belt" below-right of the belt (and cleanly lower-left on portrait mobile)
   addWorldLabel({
     id: 'qwen-belt-label',
     body: 'asteroid',
     className: 'label label-callout is-belt',
     html: '<span class="callout-main">Qwen Asteroid Belt</span>',
-    world: () => (narrow ? { x: 96, y: 0.8, z: 62 } : beltPosition(time)),
+    world: () => (narrow ? { x: 118, y: 0.8, z: 48 } : beltPosition(time)),
   });
 
   // 7 Qwen model weight tags ("0.5B" .. "397B") tucked cleanly beside each Qwen icon
@@ -1375,6 +1395,8 @@ export function createScene(
       body: 'qwen',
       el,
       isSize: true,
+      baseW: 0,
+      baseH: 0,
       world: () => {
         const p = qwenPosition(idx, time);
         const u = 0.05 + (idx / (QWEN_COUNT - 1)) * 0.9;
@@ -1388,6 +1410,18 @@ export function createScene(
       },
     });
   });
+
+  const invalidateCycleLabelMetrics = () => {
+    for (const c of captions) {
+      c.baseW = 0;
+      c.baseH = 0;
+    }
+    for (const wl of worldLabels) {
+      wl.baseW = 0;
+      wl.baseH = 0;
+    }
+  };
+  document.fonts?.ready.then(invalidateCycleLabelMetrics);
 
   // 3D-anchored active model labels (Helix mode: one reusable button per lab, clickable)
   const labPriority = new Map<LabId, number>(LAB_ORDER.map((lab, idx) => [lab, idx]));
@@ -1474,6 +1508,8 @@ export function createScene(
   let narrow = false;
   let stage = { x: 0, y: 0, halfW: 1, halfH: 1 };
   let captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
+  let stageTopBound = 54;
+  let stageBottomBound = 740;
 
   const mastheadEl = document.querySelector<HTMLElement>('.masthead');
   const footnoteEl = document.querySelector<HTMLElement>('.footnote');
@@ -1497,29 +1533,22 @@ export function createScene(
     } else {
       left = 10;
       right = w - 10;
-      top = (mast?.bottom ?? 48) + 8;
-      const active = railEl.querySelector<HTMLElement>('.phase-step.is-active');
-      const rect = active?.getBoundingClientRect();
-      const visible = !!rect && rect.height > 0;
-      captionBand = {
-        left: rect?.left ?? 0,
-        top: rect?.top ?? h - 96,
-        right: rect?.right ?? 0,
-        bottom: rect?.bottom ?? h - 96,
-        visible,
-      };
-      bottom = (visible ? rect!.top : h - 104) - 12;
-      for (const c of captions) {
-        c.el.style.transform = '';
-        c.el.style.opacity = '';
-      }
+      top = (mast?.bottom ?? 48) + 6;
+      const pinDocked = pinEl.classList.contains('is-docked') ? pinEl.getBoundingClientRect() : null;
+      const footTop = foot && foot.height > 0 ? foot.top : h - 34;
+      const pinTop = pinDocked && pinDocked.height > 0 ? pinDocked.top : h - 34;
+      bottom = Math.min(footTop, pinTop) - 8;
+      captionBand = { left: 0, top: 0, right: 0, bottom: 0, visible: false };
     }
+    stageTopBound = top;
+    stageBottomBound = bottom;
     stage = {
       x: (left + right) / 2,
       y: (top + bottom) / 2,
       halfW: Math.max(80, (right - left) / 2),
       halfH: Math.max(80, (bottom - top) / 2),
     };
+    invalidateCycleLabelMetrics();
   }
 
   const resize = () => {
@@ -1597,7 +1626,6 @@ export function createScene(
       if (on) c.el.setAttribute('aria-current', 'true');
       else c.el.removeAttribute('aria-current');
     }
-    if (narrow) measureUi();
   };
 
   const project3D = (p: Vec3, homeDist: number) => {
@@ -2215,7 +2243,7 @@ export function createScene(
       dropRing.visible = false;
     }
 
-    // 2) Station captions (desktop: all 10 anchored in 3D space; narrow: bottom readout)
+    // 2) Station captions + 3) Diagram plates, Grok callout, Qwen Asteroid Belt, and 7 Qwen tags
     if (!narrow) {
       for (const c of captions) {
         const proj = project3D(c.st.textPos, pose.homeDist);
@@ -2228,19 +2256,161 @@ export function createScene(
           proj.onScreen ? '1' : '0',
         );
       }
-    }
 
-    // 3) Diagram plates, Grok callout, Qwen Asteroid Belt, and 7 Qwen weight tags
-    for (const wl of worldLabels) {
-      const proj = project3D(wl.world(), pose.homeDist);
-      const s = proj.scale * (wl.baseScale ?? 1);
-      // Slight tilt for "Revolution" along the upper-left arc (matches meme!)
-      const rot = wl.id === 'plate-revolution' && Math.abs(motion.yaw) < 0.45 ? ' rotate(-33deg)' : '';
-      setLayerStyle(
-        wl.el,
-        `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${s.toFixed(3)})${rot}`,
-        proj.onScreen ? '1' : '0',
-      );
+      for (const wl of worldLabels) {
+        const proj = project3D(wl.world(), pose.homeDist);
+        const s = proj.scale * (wl.baseScale ?? 1);
+        // Slight tilt for "Revolution" along the upper-left arc (matches meme!)
+        const rot = wl.id === 'plate-revolution' && Math.abs(motion.yaw) < 0.45 ? ' rotate(-33deg)' : '';
+        setLayerStyle(
+          wl.el,
+          `translate3d(${proj.sx.toFixed(1)}px, ${proj.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${s.toFixed(3)})${rot}`,
+          proj.onScreen ? '1' : '0',
+        );
+      }
+    } else {
+      interface CycleNarrowItem {
+        el: HTMLElement;
+        cx: number;
+        cy: number;
+        w: number;
+        h: number;
+        s: number;
+        rot: string;
+        fixed: boolean;
+        onScreen: boolean;
+      }
+
+      const narrowItems: CycleNarrowItem[] = [];
+      const minX = 6;
+      const maxX = width - 6;
+      const minY = stageTopBound;
+      const maxY = stageBottomBound;
+      const clampNarrow = (it: CycleNarrowItem) => {
+        const halfW = it.w / 2;
+        const halfH = it.h / 2;
+        it.cx = clampN(it.cx, minX + halfW, Math.max(minX + halfW, maxX - halfW));
+        it.cy = clampN(it.cy, minY + halfH, Math.max(minY + halfH, maxY - halfH));
+      };
+
+      for (const c of captions) {
+        const anchor = NARROW_STATION_POS[c.st.id] ?? c.st.textPos;
+        const proj = project3D(anchor, pose.homeDist);
+        const prox = stationProximity(c.st, time);
+        const pinned = pinStation === c.i;
+        c.el.classList.toggle('is-lit', prox > 0.48 || pinned);
+        if (c.baseW === 0 || c.baseH === 0) {
+          c.baseW = c.el.offsetWidth || 84;
+          c.baseH = c.el.offsetHeight || 20;
+        }
+        const s = clampN(proj.scale, 0.68, 1.55);
+        const item: CycleNarrowItem = {
+          el: c.el,
+          cx: proj.sx,
+          cy: proj.sy,
+          w: c.baseW * s,
+          h: c.baseH * s,
+          s,
+          rot: '',
+          fixed: false,
+          onScreen: proj.onScreen,
+        };
+        if (item.onScreen) clampNarrow(item);
+        narrowItems.push(item);
+      }
+
+      for (const wl of worldLabels) {
+        const proj = project3D(wl.world(), pose.homeDist);
+        if (wl.baseW === 0 || wl.baseH === 0) {
+          wl.baseW = wl.el.offsetWidth || (wl.isSize ? 22 : 76);
+          wl.baseH = wl.el.offsetHeight || (wl.isSize ? 11 : 16);
+        }
+        const s = clampN(proj.scale * (wl.baseScale ?? 1), 0.68, 1.55);
+        const rot = wl.id === 'plate-revolution' && Math.abs(motion.yaw) < 0.45 ? ' rotate(-33deg)' : '';
+        const item: CycleNarrowItem = {
+          el: wl.el,
+          cx: proj.sx,
+          cy: proj.sy,
+          w: wl.baseW * s,
+          h: wl.baseH * s,
+          s,
+          rot,
+          fixed: !!wl.isSize,
+          onScreen: proj.onScreen,
+        };
+        if (item.onScreen) clampNarrow(item);
+        narrowItems.push(item);
+      }
+
+      const visibleNarrow = narrowItems.filter((it) => it.onScreen);
+      const fixedObstacles = visibleNarrow.filter((it) => it.fixed);
+      const movableLabels = visibleNarrow.filter((it) => !it.fixed);
+      const gapX = 4;
+      const gapY = 4;
+
+      for (let iter = 0; iter < 32; iter++) {
+        let moved = false;
+
+        // Keep movable captions & callouts clear of the 7 Qwen size tags
+        for (const obs of fixedObstacles) {
+          for (const mv of movableLabels) {
+            const dx = mv.cx - obs.cx;
+            const dy = mv.cy - obs.cy;
+            const minDx = (mv.w + obs.w) / 2 + gapX;
+            const minDy = (mv.h + obs.h) / 2 + gapY;
+            const ox = minDx - Math.abs(dx);
+            const oy = minDy - Math.abs(dy);
+            if (ox <= 0 || oy <= 0) continue;
+            moved = true;
+            if (oy <= ox * 1.25) {
+              mv.cy += (dy >= 0 ? 1 : -1) * (oy + 0.5);
+            } else {
+              mv.cx += (dx >= 0 ? 1 : -1) * (ox + 0.5);
+            }
+            clampNarrow(mv);
+          }
+        }
+
+        // Separate any overlapping pair of movable Cycle labels cleanly
+        for (let i = 0; i < movableLabels.length; i++) {
+          const a = movableLabels[i];
+          for (let j = i + 1; j < movableLabels.length; j++) {
+            const b = movableLabels[j];
+            const dx = b.cx - a.cx;
+            const dy = b.cy - a.cy;
+            const minDx = (a.w + b.w) / 2 + gapX;
+            const minDy = (a.h + b.h) / 2 + gapY;
+            const ox = minDx - Math.abs(dx);
+            const oy = minDy - Math.abs(dy);
+            if (ox <= 0 || oy <= 0) continue;
+            moved = true;
+            const tightX = a.w + b.w + gapX * 2 > maxX - minX - 24;
+            if (tightX || oy <= ox * 1.35) {
+              const dir = dy === 0 ? (j % 2 === 0 ? 1 : -1) : dy > 0 ? 1 : -1;
+              const push = (oy + 0.5) * 0.5;
+              a.cy -= dir * push;
+              b.cy += dir * push;
+            } else {
+              const dir = dx === 0 ? (j % 2 === 0 ? 1 : -1) : dx > 0 ? 1 : -1;
+              const push = (ox + 0.5) * 0.5;
+              a.cx -= dir * push;
+              b.cx += dir * push;
+            }
+            clampNarrow(a);
+            clampNarrow(b);
+          }
+        }
+
+        if (!moved) break;
+      }
+
+      for (const it of narrowItems) {
+        setLayerStyle(
+          it.el,
+          `translate3d(${it.cx.toFixed(1)}px, ${it.cy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${it.s.toFixed(3)})${it.rot}`,
+          it.onScreen ? '1' : '0',
+        );
+      }
     }
 
     // Keep unused references clean
