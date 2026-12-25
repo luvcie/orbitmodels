@@ -642,6 +642,39 @@ check(
   `${steppedNext.count}: ${steppedNext.model}`,
 );
 
+// 7b) Clicking empty space deselects the active model & closes Research Card; clicking a model re-selects
+await hPage.mouse.click(90, 220);
+await hPage.waitForTimeout(250);
+const deselectedDesktop = await hPage.evaluate(() => ({
+  selectedId: window.__orbit.scene.helixState().selectedId,
+  soloLab: window.__orbit.scene.helixState().soloLab,
+  cardCollapsed: document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+  selectedBadges: document.querySelectorAll('.label-helix-model.is-selected').length,
+}));
+check(
+  'Clicking away on empty canvas deselects active model and collapses Research Card',
+  deselectedDesktop.selectedId === null &&
+    deselectedDesktop.soloLab === null &&
+    deselectedDesktop.cardCollapsed &&
+    deselectedDesktop.selectedBadges === 0,
+  JSON.stringify(deselectedDesktop),
+);
+
+await hPage.click('.label-helix-model[data-lab="openai"]', { force: true });
+await hPage.waitForTimeout(220);
+const reselectedDesktop = await hPage.evaluate(() => ({
+  selectedId: window.__orbit.scene.helixState().selectedId,
+  cardCollapsed: document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? true,
+  selectedBadges: document.querySelectorAll('.label-helix-model.is-selected').length,
+}));
+check(
+  'Clicking a model label after deselecting re-selects it and reopens Research Card',
+  reselectedDesktop.selectedId === 'gpt-6-3-astra' &&
+    !reselectedDesktop.cardCollapsed &&
+    reselectedDesktop.selectedBadges === 1,
+  JSON.stringify(reselectedDesktop),
+);
+
 // 8) Switch back to Cycle mode cleanly
 await hPage.click('#mode-cycle');
 await hPage.waitForFunction(
@@ -1049,15 +1082,23 @@ check(
   JSON.stringify(cardClosedAgain),
 );
 
-// Tap Details again, then tap empty canvas to confirm outside-tap dismisses card
+// Tap Details again, then tap empty canvas to confirm outside-tap dismisses card and deselects model
 await s22Page.tap('#helix-card-reopen');
 await s22Page.waitForTimeout(250);
 await s22Page.mouse.click(24, 175);
 await s22Page.waitForTimeout(250);
-const cardDismissedOutside = await s22Page.evaluate(
-  () => document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+const outsideTapState = await s22Page.evaluate(() => ({
+  collapsed: document.getElementById('helix-card')?.classList.contains('is-collapsed') ?? false,
+  selectedId: window.__orbit.scene.helixState().selectedId,
+  selectedBadges: document.querySelectorAll('.label-helix-model.is-selected').length,
+}));
+check(
+  'tapping outside on empty canvas dismisses mobile Research Card and deselects model',
+  outsideTapState.collapsed &&
+    outsideTapState.selectedId === null &&
+    outsideTapState.selectedBadges === 0,
+  JSON.stringify(outsideTapState),
 );
-check('tapping outside on empty canvas dismisses mobile Research Card', cardDismissedOutside);
 
 await s22.close();
 

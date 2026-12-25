@@ -210,8 +210,8 @@ export function createHelixUi(
 
   const renderCard = () => {
     const rel =
-      TIMED_RELEASES.find((r) => r.id === state.selectedId) ??
-      TIMED_RELEASES[TIMED_RELEASES.length - 1];
+      (state.selectedId ? TIMED_RELEASES.find((r) => r.id === state.selectedId) : null) ??
+      nearestReleaseFor(state.t, state.soloLab);
     if (rel.id === lastCardKey) return;
     lastCardKey = rel.id;
     const meta = orgMeta(rel.lab);
@@ -270,7 +270,7 @@ export function createHelixUi(
 
   const renderLegend = () => {
     const activeFlags = LAB_ORDER.map((id) => (labActiveReleaseAt(id, state.t) ? '1' : '0')).join('');
-    const sel = TIMED_RELEASES.find((r) => r.id === state.selectedId);
+    const sel = state.selectedId ? TIMED_RELEASES.find((r) => r.id === state.selectedId) : null;
     const key = `${activeFlags}|${state.soloLab ?? ''}|${sel?.lab ?? ''}`;
     if (key === lastLegendKey) return;
     lastLegendKey = key;
@@ -506,7 +506,7 @@ export function createHelixUi(
       const y = yForRelease(rel, ch);
       if (y === null) continue;
       const x = xOf(rel.t);
-      const isSel = rel.id === state.selectedId;
+      const isSel = state.selectedId !== null && rel.id === state.selectedId;
       const isHov = rel.id === hoveredReleaseId;
       ctx.beginPath();
       ctx.arc(x, y, isSel ? 5.2 : isHov ? 4.6 : 3.2, 0, Math.PI * 2);
@@ -533,8 +533,9 @@ export function createHelixUi(
     const pool = state.soloLab
       ? TIMED_RELEASES.filter((r) => r.lab === state.soloLab)
       : TIMED_RELEASES;
-    const idx = Math.max(0, pool.findIndex((r) => r.id === state.selectedId));
-    const rel = pool[idx] ?? TIMED_RELEASES[TIMED_RELEASES.length - 1];
+    const selectedRel = state.selectedId ? pool.find((r) => r.id === state.selectedId) ?? null : null;
+    const refRel = selectedRel ?? nearestReleaseFor(state.t, state.soloLab);
+    const idx = Math.max(0, pool.findIndex((r) => r.id === refRel.id));
     const activeCount = activeReleasesAt(state.t).length;
     const atStart = idx <= 0;
     const atEnd = idx >= pool.length - 1;
@@ -548,7 +549,9 @@ export function createHelixUi(
     dateEl.textContent =
       window.innerWidth <= 900 ? tToMonthYear(state.t) : tToDateLabel(state.t);
     miniDateEl.textContent = tToMonthYear(state.t);
-    headlineEl.textContent = `${rel.model} (${orgMeta(rel.lab).name})`;
+    headlineEl.textContent = selectedRel
+      ? `${selectedRel.model} (${orgMeta(selectedRel.lab).name})`
+      : '';
     subtitleEl.textContent = subtitleFor(state);
     lensGroupEl.classList.toggle('is-hidden', state.view === 'full');
 

@@ -244,9 +244,10 @@ export function createOrbit(motion: MotionState): OrbitController {
     const wantsOrbit = ev.button === 0 && !ev.shiftKey;
     const wantsPan = ev.button === 2 || (ev.button === 0 && ev.shiftKey);
     if (!wantsOrbit && !wantsPan) return;
-    // Captions are buttons: keep the click target intact so a plain click pins
-    // its station. Dragging still works through the window listeners.
-    const onCaption = ev.target instanceof Element && !!ev.target.closest('.phase-step');
+    // Captions and 3D model labels are buttons: keep the click target intact so a
+    // plain click selects them while dragging still works via window listeners.
+    const onCaption =
+      ev.target instanceof Element && !!ev.target.closest('.phase-step, .label-helix-model');
     if (!onCaption) {
       try {
         canvas?.setPointerCapture(ev.pointerId);

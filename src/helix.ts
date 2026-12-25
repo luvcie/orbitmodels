@@ -47,7 +47,7 @@ export type HelixView = 'present' | 'full';
 export interface HelixState {
   /** Normalized timeline position in [0, 1]. */
   t: number;
-  selectedId: string;
+  selectedId: string | null;
   soloLab: LabId | null;
   lens: HelixLens;
   view: HelixView;
@@ -700,11 +700,11 @@ export function createHelixLayer(
         spineGeo.setDrawRange(0, spineDrawSegs * SPINE_RADIAL * 6);
         spineFutureLine.visible = t < 0.99;
 
-        const selected =
-          TIMED_RELEASES.find((r) => r.id === state.selectedId) ??
-          TIMED_RELEASES[TIMED_RELEASES.length - 1];
+        const selected = state.selectedId
+          ? TIMED_RELEASES.find((r) => r.id === state.selectedId) ?? null
+          : null;
         const highlightLab =
-          state.soloLab ?? (isCommercialLab(selected.lab) ? selected.lab : null);
+          state.soloLab ?? (selected && isCommercialLab(selected.lab) ? selected.lab : null);
 
         const labDrawSegs = Math.max(1, Math.round(t * FULL_LAB_SEGS));
         const labDrawCount = labDrawSegs * FULL_LAB_RADIAL * 6;
@@ -716,9 +716,12 @@ export function createHelixLayer(
           if (state.soloLab) {
             entry.mat.opacity = isHi ? 0.88 : 0.08;
             entry.sprite.material.opacity = isHi ? 1 : 0.16;
-          } else {
+          } else if (highlightLab) {
             entry.mat.opacity = isHi ? 0.82 : 0.28;
             entry.sprite.material.opacity = isHi ? 1 : 0.86;
+          } else {
+            entry.mat.opacity = 0.42;
+            entry.sprite.material.opacity = 0.92;
           }
           const p = fullLabPosAt(id, t);
           entry.sprite.position.set(p.x, p.y, p.z);
@@ -729,7 +732,7 @@ export function createHelixLayer(
         let ringPlaced = false;
         for (const b of beacons) {
           const unlocked = b.release.t <= t + 0.01;
-          const isSel = b.release.id === selected.id;
+          const isSel = selected !== null && b.release.id === selected.id;
           const matchesSolo = !state.soloLab || state.soloLab === b.release.lab;
           b.mesh.visible = unlocked;
           if (!unlocked) continue;
@@ -808,7 +811,7 @@ export function createHelixLayer(
 
         keplerPoint(entry.currentR, orb.ecc, entry.meanAnom, orb.inc, orb.node, orb.peri, entry.pos);
 
-        const isSelected = info.release.id === state.selectedId;
+        const isSelected = state.selectedId !== null && info.release.id === state.selectedId;
         const dimmed = state.soloLab !== null && state.soloLab !== id;
 
         const showOrbit = isSelected || state.soloLab === id;

@@ -162,7 +162,14 @@ const scene = createScene(canvas, motion, {
   onSelect(id) {
     void sound.start();
     syncSoundUi();
-    if (!id) return;
+    if (!id) {
+      frozenPhase = false;
+      window.clearTimeout(railLock);
+      pinnedNow = null;
+      scene.setStation(null);
+      setHoverState(null);
+      return;
+    }
     setHoverState(id);
     const phaseFor: Partial<Record<BodyId, number>> = {
       gpt: 0,
@@ -194,8 +201,11 @@ const scene = createScene(canvas, motion, {
     helixUi.sync(scene.helixState());
   },
   onHelixEmptyClick() {
-    if (window.innerWidth <= 900 && helixUi.isCardOpen()) {
+    const cur = scene.helixState();
+    if (cur.selectedId !== null || cur.soloLab !== null || helixUi.isCardOpen()) {
+      scene.setHelixState({ selectedId: null, soloLab: null });
       helixUi.setCardOpen(false);
+      helixUi.sync(scene.helixState());
     }
   },
   onHelixCoreHover(on) {
@@ -207,7 +217,8 @@ function stepHelixMilestone(delta: -1 | 1) {
   helixUi.setPlaying(false);
   const cur = scene.helixState();
   const pool = cur.soloLab ? TIMED_RELEASES.filter((r) => r.lab === cur.soloLab) : TIMED_RELEASES;
-  const idx = Math.max(0, pool.findIndex((r) => r.id === cur.selectedId));
+  const curId = cur.selectedId ?? latestReleaseAt(cur.t, cur.soloLab).id;
+  const idx = Math.max(0, pool.findIndex((r) => r.id === curId));
   const next = pool[Math.max(0, Math.min(pool.length - 1, idx + delta))];
   if (!next) return;
   scene.setHelixState({ t: next.t, selectedId: next.id });
@@ -378,6 +389,21 @@ window.addEventListener('keydown', (ev) => {
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     ev.preventDefault();
     stepHelixMilestone(ev.key === 'ArrowLeft' ? -1 : 1);
+  } else if (ev.key === 'Escape') {
+    if (motion.mode === 'helix') {
+      const cur = scene.helixState();
+      if (cur.selectedId !== null || cur.soloLab !== null || helixUi.isCardOpen()) {
+        scene.setHelixState({ selectedId: null, soloLab: null });
+        helixUi.setCardOpen(false);
+        helixUi.sync(scene.helixState());
+      }
+    } else if (frozenPhase || pinnedNow !== null) {
+      frozenPhase = false;
+      window.clearTimeout(railLock);
+      pinnedNow = null;
+      scene.setStation(null);
+      setHoverState(null);
+    }
   }
 });
 
