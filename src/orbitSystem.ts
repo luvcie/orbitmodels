@@ -278,7 +278,7 @@ export const STATIONS: readonly StationDef[] = [
     angle: -2.08,
     title: 'DeepSeek reclaims the throne!',
     lines: ['DeepSeek reclaims the throne!'],
-    textPos: { x: -24, y: 0.6, z: -87.5 },
+    textPos: { x: -24, y: 0.6, z: -96.0 },
     landmark: { icon: 'deepseek', pos: deepseekPoint(-2.22, 2.2), scale: 11.4 },
     size: 'outer',
   },
@@ -526,7 +526,7 @@ const FIT_SAMPLES: ReadonlyArray<readonly [number, number, number]> = (() => {
   // Include far-right text ("DeepSeek is garbage!") and top text margins
   pts.push([166 - FIT_CENTER_X, 1.0, 14 - FIT_CENTER_Z]);
   pts.push([-136 - FIT_CENTER_X, 1.0, 2 - FIT_CENTER_Z]);
-  pts.push([-24 - FIT_CENTER_X, 1.0, -94 - FIT_CENTER_Z]);
+  pts.push([-24 - FIT_CENTER_X, 1.0, -104 - FIT_CENTER_Z]);
   pts.push([10 - FIT_CENTER_X, 1.0, 96 - FIT_CENTER_Z]);
   return pts;
 })();

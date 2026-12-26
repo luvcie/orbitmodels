@@ -21,6 +21,7 @@ import {
   costPerIndex,
   formatCostPerPt,
   isCommercialLab,
+  labFirstReleaseT,
   orgMeta,
   smoothFrontierAt,
   type LabId,
@@ -186,23 +187,106 @@ const SPINE_RADIAL = 8;
 const FULL_LAB_SEGS = 260;
 const FULL_LAB_RADIAL = 5;
 
+const RIBBON_TAPER_CACHE = new Map<number, Float32Array>();
+
+function getRibbonTaper(count: number): Float32Array {
+  let arr = RIBBON_TAPER_CACHE.get(count);
+  if (!arr) {
+    arr = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const u = i / (count - 1);
+      arr[i] = Math.pow(1 - u, 1.35);
+    }
+    RIBBON_TAPER_CACHE.set(count, arr);
+  }
+  return arr;
+}
+
+const RIBBON_VERT = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RIBBON_FRAG = `
+  uniform vec3 uColor;
+  uniform float uBrightness;
+  varying vec2 vUv;
+  void main() {
+    float c = clamp(1.0 - abs(vUv.y * 2.0 - 1.0), 0.0, 1.0);
+    float crossProfile = pow(c, 1.8) * 0.55 + pow(c, 5.2) * 0.90;
+    float headIn = smoothstep(0.0, 0.08, vUv.x);
+    float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.75);
+    float energy = crossProfile * headIn * tailFade * uBrightness;
+    if (energy < 0.002) discard;
+    float alpha = clamp(energy, 0.0, 1.0);
+    float boost = max(1.0, energy);
+    gl_FragColor = vec4(uColor * boost, alpha);
+  }
+`;
+
+const TUBE_VERT = `
+  varying vec3 vNormal;
+  varying float vViewZ;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vViewZ = mv.z;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const TUBE_FRAG = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying float vViewZ;
+  void main() {
+    float rim = 0.55 + 0.45 * abs(normalize(vNormal).z);
+    float depthT = 1.0 - smoothstep(220.0, 520.0, -vViewZ);
+    float depth = mix(0.45, 1.0, depthT);
+    gl_FragColor = vec4(uColor * rim * depth, uOpacity);
+  }
+`;
+
+function createTubeFresnelMaterial(color: string, opacity: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: TUBE_VERT,
+    fragmentShader: TUBE_FRAG,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
+const BEACON_SELECTED_COLOR = new THREE.Color('#ffffff');
+
 interface RibbonTrail {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
-  mat: THREE.MeshBasicMaterial;
+  mat: THREE.ShaderMaterial;
   posArr: Float32Array;
-  colArr: Float32Array;
   spine: Float32Array;
-  line: THREE.Line;
-  lineGeo: THREE.BufferGeometry;
-  lineCol: Float32Array;
-  lineMat: THREE.LineBasicMaterial;
+  taper: Float32Array;
 }
 
 function createRibbonTrail(count: number, renderOrder: number): RibbonTrail {
   const posArr = new Float32Array(count * 2 * 3);
-  const colArr = new Float32Array(count * 2 * 3);
+  const uvArr = new Float32Array(count * 2 * 2);
   const indices: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1);
+    const uvIdx = i * 4;
+    uvArr[uvIdx] = u;
+    uvArr[uvIdx + 1] = 0;
+    uvArr[uvIdx + 2] = u;
+    uvArr[uvIdx + 3] = 1;
+  }
   for (let i = 0; i < count - 1; i++) {
     const a = i * 2;
     const b = a + 1;
@@ -212,14 +296,18 @@ function createRibbonTrail(count: number, renderOrder: number): RibbonTrail {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
   geo.setIndex(indices);
 
-  const mat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: 1,
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color('#ffffff') },
+      uBrightness: { value: 1 },
+    },
+    vertexShader: RIBBON_VERT,
+    fragmentShader: RIBBON_FRAG,
     blending: THREE.AdditiveBlending,
+    transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -228,22 +316,9 @@ function createRibbonTrail(count: number, renderOrder: number): RibbonTrail {
   mesh.renderOrder = renderOrder;
 
   const spine = new Float32Array(count * 3);
-  const lineCol = new Float32Array(count * 3);
-  const lineGeo = new THREE.BufferGeometry();
-  lineGeo.setAttribute('position', new THREE.BufferAttribute(spine, 3));
-  lineGeo.setAttribute('color', new THREE.BufferAttribute(lineCol, 3));
-  const lineMat = new THREE.LineBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: 1,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const line = new THREE.Line(lineGeo, lineMat);
-  line.frustumCulled = false;
-  line.renderOrder = renderOrder + 1;
+  const taper = getRibbonTaper(count);
 
-  return { mesh, geo, mat, posArr, colArr, spine, line, lineGeo, lineCol, lineMat };
+  return { mesh, geo, mat, posArr, spine, taper };
 }
 
 function updateRibbonFromSpine(
@@ -253,11 +328,12 @@ function updateRibbonFromSpine(
   baseColor: THREE.Color,
   headHalfWidth: number,
   brightness: number,
-  lineStrength = 0.92,
 ) {
-  const { spine, posArr, colArr, lineCol } = ribbon;
+  const { spine, posArr, taper } = ribbon;
+  ribbon.mat.uniforms.uColor.value.copy(baseColor);
+  ribbon.mat.uniforms.uBrightness.value = brightness;
+
   for (let i = 0; i < count; i++) {
-    const u = i / (count - 1);
     const px = spine[i * 3];
     const py = spine[i * 3 + 1];
     const pz = spine[i * 3 + 2];
@@ -284,7 +360,7 @@ function updateRibbonFromSpine(
     sy /= sLen;
     sz /= sLen;
 
-    const hw = headHalfWidth * Math.pow(1 - u, 1.35) + 0.04;
+    const hw = headHalfWidth * taper[i] + 0.04;
     const idx0 = i * 6;
     posArr[idx0] = px + sx * hw;
     posArr[idx0 + 1] = py + sy * hw;
@@ -292,28 +368,9 @@ function updateRibbonFromSpine(
     posArr[idx0 + 3] = px - sx * hw;
     posArr[idx0 + 4] = py - sy * hw;
     posArr[idx0 + 5] = pz - sz * hw;
-
-    const fadeRibbon = Math.pow(1 - u, 1.85) * brightness * 0.62;
-    const rr = baseColor.r * fadeRibbon;
-    const rg = baseColor.g * fadeRibbon;
-    const rb = baseColor.b * fadeRibbon;
-    colArr[idx0] = rr;
-    colArr[idx0 + 1] = rg;
-    colArr[idx0 + 2] = rb;
-    colArr[idx0 + 3] = rr;
-    colArr[idx0 + 4] = rg;
-    colArr[idx0 + 5] = rb;
-
-    const fadeLine = Math.pow(1 - u, 1.6) * brightness * lineStrength;
-    lineCol[i * 3] = baseColor.r * fadeLine;
-    lineCol[i * 3 + 1] = baseColor.g * fadeLine;
-    lineCol[i * 3 + 2] = baseColor.b * fadeLine;
   }
 
   ribbon.geo.attributes.position.needsUpdate = true;
-  ribbon.geo.attributes.color.needsUpdate = true;
-  ribbon.lineGeo.attributes.position.needsUpdate = true;
-  ribbon.lineGeo.attributes.color.needsUpdate = true;
 }
 
 export function createHelixLayer(
@@ -331,10 +388,14 @@ export function createHelixLayer(
   // PART A: PRESENT-MOMENT KEPLERIAN SOLAR ORRERY (default view)
   // =========================================================================
 
-  // 4 clean subtle horizontal concentric guide rings for clear top-down radial reading
+  // 4 clean subtle horizontal concentric guide rings + 8 compass ticks for clear top-down radial reading
   const ringVerts: number[] = [];
+  const ringCols: number[] = [];
+  const innerGuideCol = new THREE.Color('#f5be67');
+  const outerGuideCol = new THREE.Color('#95add8');
   const ringSegs = 96;
   for (const r of GUIDE_RADII) {
+    const c = r === INNER_R ? innerGuideCol : outerGuideCol;
     for (let s = 0; s < ringSegs; s++) {
       const a0 = (s / ringSegs) * TAU;
       const a1 = ((s + 1) / ringSegs) * TAU;
@@ -346,14 +407,37 @@ export function createHelixLayer(
         SUN_Y,
         SUN_Z + Math.sin(a1) * r,
       );
+      ringCols.push(c.r, c.g, c.b, c.r, c.g, c.b);
     }
+  }
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    ringVerts.push(
+      SUN_X + ca * MAX_R,
+      SUN_Y,
+      SUN_Z + sa * MAX_R,
+      SUN_X + ca * (MAX_R + 3.5),
+      SUN_Y,
+      SUN_Z + sa * (MAX_R + 3.5),
+    );
+    ringCols.push(
+      outerGuideCol.r,
+      outerGuideCol.g,
+      outerGuideCol.b,
+      outerGuideCol.r,
+      outerGuideCol.g,
+      outerGuideCol.b,
+    );
   }
   const guideGeo = new THREE.BufferGeometry();
   guideGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringVerts, 3));
+  guideGeo.setAttribute('color', new THREE.Float32BufferAttribute(ringCols, 3));
   const guideMat = new THREE.LineBasicMaterial({
-    color: '#95add8',
+    vertexColors: true,
     transparent: true,
-    opacity: 0.13,
+    opacity: 0.16,
     depthWrite: false,
   });
   const guideRings = new THREE.LineSegments(guideGeo, guideMat);
@@ -364,7 +448,19 @@ export function createHelixLayer(
   const sunForwardRay = createRibbonTrail(18, 2);
   const sunColor = new THREE.Color('#f5be67');
   const sunRayColor = new THREE.Color('#ffe0a8');
-  presentGroup.add(sunWake.mesh, sunWake.line, sunForwardRay.mesh, sunForwardRay.line);
+  for (let i = 0; i < WAKE_PTS; i++) {
+    const u = i / (WAKE_PTS - 1);
+    sunWake.spine[i * 3] = SUN_X;
+    sunWake.spine[i * 3 + 1] = SUN_Y - 5.5 - u * SUN_WAKE_DROP;
+    sunWake.spine[i * 3 + 2] = SUN_Z;
+  }
+  for (let i = 0; i < 18; i++) {
+    const u = i / 17;
+    sunForwardRay.spine[i * 3] = SUN_X;
+    sunForwardRay.spine[i * 3 + 1] = SUN_Y + 6.0 + u * SUN_RAY_LEN;
+    sunForwardRay.spine[i * 3 + 2] = SUN_Z;
+  }
+  presentGroup.add(sunWake.mesh, sunForwardRay.mesh);
 
   interface PresentLabEntry {
     id: LabId;
@@ -405,8 +501,7 @@ export function createHelixLayer(
 
     const wake = createRibbonTrail(WAKE_PTS, 3);
     wake.mesh.visible = false;
-    wake.line.visible = false;
-    presentGroup.add(wake.mesh, wake.line);
+    presentGroup.add(wake.mesh);
 
     const orbitPos = new Float32Array(ORBIT_SEGS * 3);
     const orbitGeo = new THREE.BufferGeometry();
@@ -457,12 +552,23 @@ export function createHelixLayer(
   presentGroup.add(selRing);
 
   const tetherArr = new Float32Array(6);
+  const tetherGold = new THREE.Color('#f5be67');
+  const tetherCol = new Float32Array([
+    tetherGold.r * 0.14,
+    tetherGold.g * 0.14,
+    tetherGold.b * 0.14,
+    tetherGold.r,
+    tetherGold.g,
+    tetherGold.b,
+  ]);
   const tetherGeo = new THREE.BufferGeometry();
   tetherGeo.setAttribute('position', new THREE.BufferAttribute(tetherArr, 3));
+  tetherGeo.setAttribute('color', new THREE.BufferAttribute(tetherCol, 3));
   const tetherMat = new THREE.LineBasicMaterial({
-    color: '#f5be67',
+    vertexColors: true,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const tetherLine = new THREE.Line(tetherGeo, tetherMat);
@@ -505,12 +611,7 @@ export function createHelixLayer(
   }
   const spineCurve = new THREE.CatmullRomCurve3(spinePts);
   const spineGeo = new THREE.TubeGeometry(spineCurve, SPINE_SEGS, 1.05, SPINE_RADIAL, false);
-  const spineMat = new THREE.MeshBasicMaterial({
-    color: '#f5be67',
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-  });
+  const spineMat = createTubeFresnelMaterial('#f5be67', 0.92);
   const spineMesh = new THREE.Mesh(spineGeo, spineMat);
   spineMesh.renderOrder = 2;
   fullGroup.add(spineMesh);
@@ -564,8 +665,10 @@ export function createHelixLayer(
     LabId,
     {
       tube: THREE.Mesh;
-      mat: THREE.MeshBasicMaterial;
+      mat: THREE.ShaderMaterial;
       sprite: THREE.Sprite;
+      firstT: number;
+      startSeg: number;
     }
   >();
 
@@ -578,12 +681,7 @@ export function createHelixLayer(
     }
     const curve = new THREE.CatmullRomCurve3(pts);
     const tubeGeo = new THREE.TubeGeometry(curve, FULL_LAB_SEGS, 0.44, FULL_LAB_RADIAL, false);
-    const mat = new THREE.MeshBasicMaterial({
-      color: lab.color,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    });
+    const mat = createTubeFresnelMaterial(lab.color, 0.34);
     const tube = new THREE.Mesh(tubeGeo, mat);
     tube.renderOrder = 2;
     fullGroup.add(tube);
@@ -600,17 +698,23 @@ export function createHelixLayer(
     sprite.renderOrder = 7;
     fullGroup.add(sprite);
 
-    fullLabs.set(id, { tube, mat, sprite });
+    const firstT = labFirstReleaseT(id);
+    const startSeg = Math.floor(firstT * FULL_LAB_SEGS);
+    fullLabs.set(id, { tube, mat, sprite, firstT, startSeg });
   }
 
   // 4) Glowing clickable milestone beacons + selection halo ring
   const beaconGeo = new THREE.SphereGeometry(1.75, 14, 14);
   const beacons = TIMED_RELEASES.map((release) => {
     const meta = orgMeta(release.lab);
+    const baseColor = new THREE.Color(meta.color);
+    if (release.landmark) {
+      baseColor.lerp(BEACON_SELECTED_COLOR, 0.16);
+    }
     const mat = new THREE.MeshBasicMaterial({
-      color: meta.color,
+      color: baseColor.clone(),
       transparent: true,
-      opacity: 0.92,
+      opacity: release.landmark ? 0.98 : 0.88,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(beaconGeo, mat);
@@ -618,7 +722,7 @@ export function createHelixLayer(
     mesh.position.set(p.x, p.y, p.z);
     mesh.renderOrder = 5;
     fullGroup.add(mesh);
-    return { release, mesh, mat };
+    return { release, mesh, mat, baseColor, wasSelected: false };
   });
 
   const fullSelRingMat = new THREE.MeshBasicMaterial({
@@ -635,19 +739,27 @@ export function createHelixLayer(
 
   const yearAnchorsCache: HelixYearAnchor[] = fullRingTicks.map((yr) => {
     const c = fullCoreAt(yr.t);
-    return { label: yr.label, t: yr.t, pos: { x: c.x, y: c.y - 52, z: c.z } };
+    return { label: yr.label, t: yr.t, pos: { x: c.x, y: c.y - 64, z: c.z } };
   });
 
   const tmpProj = new THREE.Vector3();
   const tmpPt: Vec3 = { x: 0, y: 0, z: 0 };
   let lastActiveCache: ActiveHelixModel[] = [];
+  let cachedTargetsKey = '';
+  let cachedTargets = new Map<LabId, { release: TimedRelease; targetR: number }>();
 
   function computePresentTargets(
     state: HelixState,
   ): Map<LabId, { release: TimedRelease; targetR: number }> {
+    const key = `${state.t.toFixed(4)}|${state.lens}`;
+    if (key === cachedTargetsKey) return cachedTargets;
     const active = activeReleasesAt(state.t);
     const map = new Map<LabId, { release: TimedRelease; targetR: number }>();
-    if (!active.length) return map;
+    if (!active.length) {
+      cachedTargetsKey = key;
+      cachedTargets = map;
+      return map;
+    }
 
     if (state.lens === 'intelligence') {
       let topIdx = -Infinity;
@@ -663,7 +775,11 @@ export function createHelixLayer(
     } else {
       // Skip academic papers with null blendedPricePerM in Cost / Intelligence lens
       const priced = active.filter((r) => costPerIndex(r) !== null);
-      if (!priced.length) return map;
+      if (!priced.length) {
+        cachedTargetsKey = key;
+        cachedTargets = map;
+        return map;
+      }
       let minC = Infinity;
       for (const r of priced) {
         const c = costPerIndex(r)!;
@@ -677,6 +793,8 @@ export function createHelixLayer(
         map.set(r.lab, { release: r, targetR });
       }
     }
+    cachedTargetsKey = key;
+    cachedTargets = map;
     return map;
   }
 
@@ -706,24 +824,35 @@ export function createHelixLayer(
         const highlightLab =
           state.soloLab ?? (selected && isCommercialLab(selected.lab) ? selected.lab : null);
 
-        const labDrawSegs = Math.max(1, Math.round(t * FULL_LAB_SEGS));
-        const labDrawCount = labDrawSegs * FULL_LAB_RADIAL * 6;
+        const endSeg = Math.round(t * FULL_LAB_SEGS);
 
         for (const id of LAB_ORDER) {
           const entry = fullLabs.get(id)!;
-          entry.tube.geometry.setDrawRange(0, labDrawCount);
+          if (t < entry.firstT - 0.005) {
+            entry.tube.visible = false;
+            entry.sprite.visible = false;
+            continue;
+          }
+          const segCount = Math.max(0, endSeg - entry.startSeg);
+          entry.tube.visible = segCount > 0;
+          if (segCount > 0) {
+            const startIdx = entry.startSeg * FULL_LAB_RADIAL * 6;
+            const drawCount = segCount * FULL_LAB_RADIAL * 6;
+            entry.tube.geometry.setDrawRange(startIdx, drawCount);
+          }
+          entry.sprite.visible = true;
           const isHi = id === highlightLab;
           if (state.soloLab) {
-            entry.mat.opacity = isHi ? 0.88 : 0.08;
+            entry.mat.uniforms.uOpacity.value = isHi ? 0.88 : 0.08;
             entry.sprite.material.opacity = isHi ? 1 : 0.16;
           } else if (highlightLab) {
-            entry.mat.opacity = isHi ? 0.82 : 0.28;
+            entry.mat.uniforms.uOpacity.value = isHi ? 0.82 : 0.28;
             entry.sprite.material.opacity = isHi ? 1 : 0.86;
           } else {
-            entry.mat.opacity = 0.42;
+            entry.mat.uniforms.uOpacity.value = 0.42;
             entry.sprite.material.opacity = 0.92;
           }
-          const p = fullLabPosAt(id, t);
+          const p = fullLabPosAt(id, Math.max(entry.firstT, t));
           entry.sprite.position.set(p.x, p.y, p.z);
           entry.sprite.scale.setScalar(isHi ? 11.4 : 8.8);
         }
@@ -736,10 +865,14 @@ export function createHelixLayer(
           const matchesSolo = !state.soloLab || state.soloLab === b.release.lab;
           b.mesh.visible = unlocked;
           if (!unlocked) continue;
-          const meta = orgMeta(b.release.lab);
-          b.mat.color.set(isSel ? '#ffffff' : meta.color);
-          b.mat.opacity = isSel ? 1 : matchesSolo ? 0.92 : 0.18;
-          b.mesh.scale.setScalar(isSel ? 1.55 * pulse : b.release.landmark ? 1.15 : matchesSolo ? 0.95 : 0.7);
+          if (b.wasSelected !== isSel) {
+            b.mat.color.copy(isSel ? BEACON_SELECTED_COLOR : b.baseColor);
+            b.wasSelected = isSel;
+          }
+          b.mat.opacity = isSel ? 1 : matchesSolo ? (b.release.landmark ? 0.98 : 0.88) : 0.18;
+          b.mesh.scale.setScalar(
+            isSel ? 1.55 * pulse : !matchesSolo ? 0.7 : b.release.landmark ? 1.2 : 0.95,
+          );
           if (isSel) {
             fullSelRing.visible = true;
             fullSelRing.position.copy(b.mesh.position);
@@ -763,23 +896,11 @@ export function createHelixLayer(
       const camHoriz = Math.hypot(camDx, camDz);
       const tiltFactor = Math.min(1, camHoriz / Math.max(1, Math.hypot(camHoriz, camDy)));
 
-      for (let i = 0; i < WAKE_PTS; i++) {
-        const u = i / (WAKE_PTS - 1);
-        sunWake.spine[i * 3] = SUN_X;
-        sunWake.spine[i * 3 + 1] = SUN_Y - 4.0 - u * SUN_WAKE_DROP;
-        sunWake.spine[i * 3 + 2] = SUN_Z;
-      }
-      const wakeVis = 0.18 + tiltFactor * 0.62;
-      updateRibbonFromSpine(sunWake, WAKE_PTS, camera.position, sunColor, 1.9, wakeVis, 0.34);
+      const wakeVis = 0.14 + tiltFactor * 0.54;
+      updateRibbonFromSpine(sunWake, WAKE_PTS, camera.position, sunColor, 1.45, wakeVis);
 
-      for (let i = 0; i < 18; i++) {
-        const u = i / 17;
-        sunForwardRay.spine[i * 3] = SUN_X;
-        sunForwardRay.spine[i * 3 + 1] = SUN_Y + 6.0 + u * SUN_RAY_LEN;
-        sunForwardRay.spine[i * 3 + 2] = SUN_Z;
-      }
       const rayVis = 0.08 + tiltFactor * 0.42;
-      updateRibbonFromSpine(sunForwardRay, 18, camera.position, sunRayColor, 0.68, rayVis, 0.28);
+      updateRibbonFromSpine(sunForwardRay, 18, camera.position, sunRayColor, 0.68, rayVis);
 
       const nextActive: ActiveHelixModel[] = [];
       let selectedEntry: PresentLabEntry | null = null;
@@ -791,7 +912,6 @@ export function createHelixLayer(
           entry.wasActive = false;
           entry.sprite.visible = false;
           entry.wake.mesh.visible = false;
-          entry.wake.line.visible = false;
           entry.orbitLine.visible = false;
           continue;
         }
@@ -858,7 +978,6 @@ export function createHelixLayer(
         const wakeBright = dimmed ? 0.16 : isSelected ? 1.05 : 0.72;
         const wakeWidth = isSelected ? 1.45 : 0.96;
         entry.wake.mesh.visible = true;
-        entry.wake.line.visible = true;
         updateRibbonFromSpine(
           entry.wake,
           WAKE_PTS,
@@ -897,9 +1016,14 @@ export function createHelixLayer(
         selRing.lookAt(camera.position);
         selRing.scale.setScalar(pulse);
 
-        tetherArr[0] = SUN_X;
-        tetherArr[1] = SUN_Y;
-        tetherArr[2] = SUN_Z;
+        const dx = selectedEntry.pos.x - SUN_X;
+        const dy = selectedEntry.pos.y - SUN_Y;
+        const dz = selectedEntry.pos.z - SUN_Z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        const startScale = Math.min(6, dist) / dist;
+        tetherArr[0] = SUN_X + dx * startScale;
+        tetherArr[1] = SUN_Y + dy * startScale;
+        tetherArr[2] = SUN_Z + dz * startScale;
         tetherArr[3] = selectedEntry.pos.x;
         tetherArr[4] = selectedEntry.pos.y;
         tetherArr[5] = selectedEntry.pos.z;
@@ -952,12 +1076,8 @@ export function createHelixLayer(
       guideMat.dispose();
       sunWake.geo.dispose();
       sunWake.mat.dispose();
-      sunWake.lineGeo.dispose();
-      sunWake.lineMat.dispose();
       sunForwardRay.geo.dispose();
       sunForwardRay.mat.dispose();
-      sunForwardRay.lineGeo.dispose();
-      sunForwardRay.lineMat.dispose();
       selRing.geometry.dispose();
       selRingMat.dispose();
       tetherGeo.dispose();
@@ -968,8 +1088,6 @@ export function createHelixLayer(
         entry.orbitMat.dispose();
         entry.wake.geo.dispose();
         entry.wake.mat.dispose();
-        entry.wake.lineGeo.dispose();
-        entry.wake.lineMat.dispose();
       }
       spineGeo.dispose();
       spineMat.dispose();

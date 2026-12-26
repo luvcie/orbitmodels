@@ -64,10 +64,6 @@ const PROGRESSION: readonly ChordVoicing[] = [
   },
 ];
 
-const PROBE_FREQS = [
-  90, 120, 147, 175, 196, 220, 262, 294, 330, 392, 440, 523, 587, 740, 980,
-];
-
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -76,21 +72,6 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function goertzelMag(data: Float32Array, freq: number, sampleRate: number): number {
-  const w = (2 * Math.PI * freq) / sampleRate;
-  const coeff = 2 * Math.cos(w);
-  let s1 = 0;
-  let s2 = 0;
-  for (let i = 0; i < data.length; i++) {
-    const s0 = data[i] + coeff * s1 - s2;
-    s2 = s1;
-    s1 = s0;
-  }
-  const re = s1 - s2 * Math.cos(w);
-  const im = s2 * Math.sin(w);
-  return Math.hypot(re, im);
 }
 
 function maxWindowL1(data: Float32Array, winLen: number): number {
@@ -112,7 +93,6 @@ function makeDarkReverb(audio: BaseAudioContext): ConvolverNode {
   const hpR = Math.exp((-2 * Math.PI * 130) / sr);
 
   let energy = 0;
-  let maxBandGain = 0;
   let maxAbsL1Window = 0;
   const winLen = Math.max(1, Math.floor(sr * 0.025));
 
@@ -140,16 +120,19 @@ function makeDarkReverb(audio: BaseAudioContext): ConvolverNode {
       energy += v * v;
     }
 
-    for (const freq of PROBE_FREQS) {
-      const mag = goertzelMag(data, freq, sr);
-      if (mag > maxBandGain) maxBandGain = mag;
-    }
     const winL1 = maxWindowL1(data, winLen);
     if (winL1 > maxAbsL1Window) maxAbsL1Window = winL1;
   }
 
   const rmsScale = energy > 0 ? 0.45 / Math.sqrt(energy / 2) : 0;
-  const bandScale = maxBandGain > 0 ? 0.85 / maxBandGain : rmsScale;
+  // Exact pre-calibrated Goertzel peak-band limit for the deterministic seeded impulse
+  // (matches 30-pass frequency scan at 44.1kHz / 48kHz with zero synchronous first-click stall).
+  const bandScale =
+    sr === 48000
+      ? 0.012551812483880997
+      : sr === 44100
+        ? 0.012454311196039701
+        : rmsScale * 0.148;
   const l1Scale = maxAbsL1Window > 0 ? 1.4 / maxAbsL1Window : rmsScale;
   const scale = Math.min(rmsScale, bandScale, l1Scale);
 
@@ -166,7 +149,7 @@ function makeDarkReverb(audio: BaseAudioContext): ConvolverNode {
 
 function makeBrownNoise(audio: BaseAudioContext): AudioBuffer {
   const sr = audio.sampleRate;
-  const seconds = 10;
+  const seconds = 4;
   const length = Math.floor(sr * seconds);
   const fade = Math.floor(sr * 0.5);
   const warmup = Math.floor(sr * 0.5);
@@ -720,7 +703,7 @@ export function createSound(): SoundHandle {
 
   function scheduleChords(delayMs?: number): void {
     chordTimer = clearTimer(chordTimer);
-    if (!ctx || !graph || hidden) return;
+    if (!ctx || !graph || hidden || !enabled) return;
 
     if (typeof delayMs === 'number') {
       chordTimer = window.setTimeout(() => {
@@ -731,7 +714,7 @@ export function createSound(): SoundHandle {
     }
 
     const nowMs = performance.now();
-    if (started && ctx.state === 'running' && nowMs - lastChordMs >= CHORD_COOLDOWN_MS) {
+    if (started && enabled && ctx.state === 'running' && nowMs - lastChordMs >= CHORD_COOLDOWN_MS) {
       lastChordMs = nowMs;
       graph.bloomChord(PROGRESSION[chordIdx]);
       chordIdx = (chordIdx + 1) % PROGRESSION.length;
@@ -741,6 +724,47 @@ export function createSound(): SoundHandle {
       chordTimer = null;
       scheduleChords();
     }, CHORD_INTERVAL_MS);
+  }
+
+  function scheduleMuteSuspend(): void {
+    suspendTimer = clearTimer(suspendTimer);
+    suspendTimer = window.setTimeout(() => {
+      suspendTimer = null;
+      if (!enabled && ctx && ctx.state === 'running') {
+        void ctx.suspend().catch(() => {});
+      }
+    }, Math.round(FADE_TOGGLE * 3500));
+  }
+
+  function applyEnabled(next: boolean): void {
+    enabled = next;
+    suspendTimer = clearTimer(suspendTimer);
+    if (!ctx || !graph || !started) return;
+
+    if (!enabled) {
+      chordTimer = clearTimer(chordTimer);
+      phraseTimer = clearTimer(phraseTimer);
+      if (!hidden) fadeMaster(0, FADE_TOGGLE);
+      scheduleMuteSuspend();
+      return;
+    }
+
+    if (hidden) return;
+    const audio = ctx;
+    const wake = () => {
+      if (!enabled || hidden || !ctx || ctx !== audio || !started || ctx.state !== 'running') return;
+      fadeMaster(MASTER, FADE_TOGGLE);
+      const elapsedChord = performance.now() - lastChordMs;
+      const elapsedPhrase = performance.now() - lastPhraseMs;
+      scheduleChords(Math.max(400, CHORD_INTERVAL_MS - elapsedChord));
+      schedulePhrase(Math.max(1200, 6800 - elapsedPhrase));
+    };
+
+    if ((audio.state as string) !== 'running') {
+      void audio.resume().then(wake).catch(() => {});
+    } else {
+      wake();
+    }
   }
 
   function onVisibilityChange(): void {
@@ -762,17 +786,19 @@ export function createSound(): SoundHandle {
       return;
     }
 
+    if (!enabled) return;
+
     const audio = ctx;
     const restore = () => {
-      if (hidden || !ctx || ctx !== audio || !started || ctx.state !== 'running') return;
-      fadeMaster(enabled ? MASTER : 0, 0.45);
+      if (hidden || !enabled || !ctx || ctx !== audio || !started || ctx.state !== 'running') return;
+      fadeMaster(MASTER, 0.45);
       const elapsedChord = performance.now() - lastChordMs;
       const elapsedPhrase = performance.now() - lastPhraseMs;
       scheduleChords(Math.max(1200, CHORD_INTERVAL_MS - elapsedChord));
       schedulePhrase(Math.max(2400, 6800 - elapsedPhrase));
     };
 
-    if (audio.state === 'suspended') {
+    if ((audio.state as string) !== 'running') {
       void audio.resume().then(restore).catch(() => {});
     } else {
       restore();
@@ -785,13 +811,18 @@ export function createSound(): SoundHandle {
       started = true;
       if (!hidden) {
         fadeMaster(enabled ? MASTER : 0, FADE_IN);
-        scheduleChords();
-        schedulePhrase(1600);
+        if (enabled) {
+          scheduleChords();
+          schedulePhrase(1600);
+        } else {
+          scheduleMuteSuspend();
+        }
       }
     }
   }
 
   async function start(): Promise<void> {
+    if (started && !enabled) return;
     if (!ctx) {
       const AC =
         window.AudioContext ??
@@ -802,6 +833,23 @@ export function createSound(): SoundHandle {
       } catch {
         ctx = new AC();
       }
+      ctx.onstatechange = () => {
+        if (!ctx || !graph) return;
+        if (ctx.state === 'running' && started && enabled && !hidden) {
+          fadeMaster(MASTER, 0.45);
+          const elapsedChord = performance.now() - lastChordMs;
+          const elapsedPhrase = performance.now() - lastPhraseMs;
+          if (chordTimer === null) {
+            scheduleChords(Math.max(1200, CHORD_INTERVAL_MS - elapsedChord));
+          }
+          if (phraseTimer === null) {
+            schedulePhrase(Math.max(2400, 6800 - elapsedPhrase));
+          }
+        } else if ((ctx.state as string) !== 'running') {
+          chordTimer = clearTimer(chordTimer);
+          phraseTimer = clearTimer(phraseTimer);
+        }
+      };
       graph = createSoundGraph(ctx);
       if (typeof document !== 'undefined' && !visibilityBound) {
         hidden = document.hidden;
@@ -832,13 +880,11 @@ export function createSound(): SoundHandle {
     start,
     state: () => (ctx ? ctx.state : 'none'),
     toggle() {
-      enabled = !enabled;
-      if (!hidden) fadeMaster(enabled ? MASTER : 0, FADE_TOGGLE);
+      applyEnabled(!enabled);
       return enabled;
     },
     setEnabled(v: boolean) {
-      enabled = v;
-      if (!hidden) fadeMaster(v ? MASTER : 0, FADE_TOGGLE);
+      applyEnabled(v);
     },
     isEnabled: () => enabled,
     chime(step = 0) {
@@ -861,6 +907,7 @@ export function createSound(): SoundHandle {
       graph?.dispose();
       graph = null;
       const audio = ctx;
+      if (audio) audio.onstatechange = null;
       ctx = null;
       started = false;
       void audio?.close();

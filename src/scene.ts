@@ -22,13 +22,13 @@ import {
   CAMERA_FOV,
   DEEPSEEK_CX,
   DEEPSEEK_CZ,
-  DEEPSEEK_PERIOD,
   HUB_X,
   HUB_Z,
   QWEN_COUNT,
   QWEN_MODELS,
   REVOLUTION_RADIUS,
   STATIONS,
+  angularDiff,
   beltCurvePoint,
   beltMidPosition,
   beltPosition,
@@ -276,8 +276,10 @@ function appendGeometryColored(
   colorHex: string,
   alpha: number,
   matrix?: THREE.Matrix4,
+  alphaFn?: (u: number) => number,
 ) {
   const pAttr = geo.getAttribute('position');
+  const uvAttr = alphaFn ? geo.getAttribute('uv') : null;
   const iAttr = geo.getIndex();
   const base = tb.pos.length / 3;
   const c = new THREE.Color(colorHex);
@@ -286,7 +288,8 @@ function appendGeometryColored(
     v.fromBufferAttribute(pAttr, i);
     if (matrix) v.applyMatrix4(matrix);
     tb.pos.push(v.x, v.y, v.z);
-    tb.col.push(c.r, c.g, c.b, alpha);
+    const a = uvAttr && alphaFn ? alphaFn(uvAttr.getX(i)) : alpha;
+    tb.col.push(c.r, c.g, c.b, a);
   }
   if (iAttr) {
     for (let i = 0; i < iAttr.count; i++) tb.idx.push(base + iAttr.getX(i));
@@ -312,7 +315,14 @@ function addMergedArc(
     pts.push(sample(a0 + (a1 - a0) * (i / steps)));
   }
   const curve = new THREE.CatmullRomCurve3(pts);
-  appendGeometryColored(tb, new THREE.TubeGeometry(curve, steps, tubeRadius, 6, false), color, opacity);
+  appendGeometryColored(
+    tb,
+    new THREE.TubeGeometry(curve, steps, tubeRadius, 6, false),
+    color,
+    opacity,
+    undefined,
+    (u) => opacity * (0.18 + 0.82 * u),
+  );
 
   const end = sample(a1);
   const prev = sample(a1 - 0.04);
@@ -385,28 +395,83 @@ export interface SceneHandle {
 // Scene Builder
 // ---------------------------------------------------------------------------
 
+export interface SceneHooks {
+  onBeforeFrame?: (now: number, simTime: number) => void;
+  onHover: (id: BodyId | null) => void;
+  onSelect: (id: BodyId | null) => void;
+  onStation: (index: number) => void;
+  onHelixSelect?: (release: TimedRelease) => void;
+  onHelixHover?: (release: TimedRelease | null) => void;
+  onHelixEmptyClick?: () => void;
+  onHelixCoreHover?: (hovering: boolean) => void;
+  onHelixCoreClick?: () => void;
+}
+
 export function createScene(
   canvas: HTMLCanvasElement,
   motion: MotionState,
-  hooks: {
-    onBeforeFrame?: (now: number, simTime: number) => void;
-    onHover: (id: BodyId | null) => void;
-    onSelect: (id: BodyId | null) => void;
-    onStation: (index: number) => void;
-    onHelixSelect?: (release: TimedRelease) => void;
-    onHelixEmptyClick?: () => void;
-    onHelixCoreHover?: (hovering: boolean) => void;
-  },
+  hooks: SceneHooks,
 ): SceneHandle {
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: true,
-    powerPreference: 'high-performance',
-  });
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: 'default',
+    });
+  } catch {
+    const appEl = document.getElementById('app');
+    if (appEl) {
+      const msg = document.createElement('div');
+      msg.setAttribute('role', 'alert');
+      msg.style.cssText =
+        'position:fixed;inset:0;z-index:999;display:grid;place-items:center;padding:24px;background:#060913;color:#e6eaf4;font:500 15px/1.55 system-ui,sans-serif;text-align:center;';
+      msg.textContent =
+        'WebGL is required to view Orbitmodels. Enable hardware acceleration or close unused WebGL tabs and reload.';
+      appEl.appendChild(msg);
+    }
+    const fallbackHelix: HelixState = {
+      t: 1,
+      selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
+      soloLab: null,
+      lens: 'intelligence',
+      view: 'present',
+    };
+    return {
+      dispose() {},
+      hoveredBody: () => null,
+      cameraPosition: () => ({ x: 0, y: 0, z: 0 }),
+      bodyScreenPosition: () => null,
+      ringBounds: () => null,
+      projectPoint: () => null,
+      time: () => 0,
+      setTime() {},
+      setStation() {},
+      pinWorld: () => null,
+      setPinWorld() {},
+      helixState: () => ({ ...fallbackHelix }),
+      setHelixState(patch) {
+        Object.assign(fallbackHelix, patch);
+      },
+      helixActiveModels: () => [],
+      qwenTagRects: () => [],
+      debugStage: () => ({
+        stage: { x: 0, y: 0, halfW: 1, halfH: 1 },
+        narrow: false,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        captions: [],
+        captionBand: { left: 0, top: 0, right: 0, bottom: 0, visible: false },
+        activeCaption: null,
+      }),
+    };
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 1, 3200);
@@ -538,6 +603,19 @@ export function createScene(
   coreGlow.renderOrder = 1;
   coreGroup.add(coreGlow);
 
+  const coreInnerCorona = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture('rgba(255, 250, 228, 0.96)', 'rgba(255, 206, 118, 0.44)', 256),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.9,
+    }),
+  );
+  coreInnerCorona.scale.setScalar(13);
+  coreInnerCorona.renderOrder = 2;
+  coreGroup.add(coreInnerCorona);
+
   // Subtle concentric astrolabe corona ring gently rotating in the orbital plane
   const coreCoronaRing = new THREE.Mesh(
     new THREE.RingGeometry(8.2, 8.55, 72),
@@ -552,7 +630,7 @@ export function createScene(
   coreCoronaRing.rotation.x = -Math.PI / 2;
   coreGroup.add(coreCoronaRing);
 
-  // Luminous photosphere orb with warm limb-brightened plasma shimmer (GPU shader)
+  // Volumetric photosphere orb with 2-octave domain-warped plasma granulation & Fresnel limb
   const sunMat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
     vertexShader: `
@@ -568,20 +646,33 @@ export function createScene(
       uniform float uTime;
       varying vec3 vNormal;
       varying vec3 vPos;
+      float gyroid(vec3 p) {
+        return dot(sin(p), cos(p.yzx));
+      }
       void main() {
         float ndv = clamp(abs(vNormal.z), 0.0, 1.0);
-        float gran = 0.5 + 0.5 * sin(vPos.x * 1.9 + uTime * 0.7) * cos(vPos.y * 2.1 - uTime * 0.5) * sin(vPos.z * 1.7 + uTime * 0.4);
-        vec3 rim = vec3(0.86, 0.48, 0.20);
-        vec3 mid = vec3(0.98, 0.78, 0.44);
-        vec3 hot = vec3(1.00, 0.98, 0.92);
-        vec3 col = mix(rim, mid, smoothstep(0.0, 0.65, ndv));
-        col = mix(col, hot, smoothstep(0.55, 0.98, ndv));
-        col += vec3(0.06, 0.035, 0.01) * gran;
+        vec3 p = normalize(vPos) * 4.2;
+        vec3 warp = vec3(
+          gyroid(p * 0.85 + vec3(uTime * 0.28, -uTime * 0.19, uTime * 0.14)),
+          gyroid(p * 0.85 + vec3(-uTime * 0.22, uTime * 0.25, -uTime * 0.17)),
+          gyroid(p * 0.85 + vec3(uTime * 0.16, uTime * 0.21, -uTime * 0.24))
+        );
+        vec3 wp = p + warp * 0.42;
+        float oct1 = 0.5 + 0.5 * (gyroid(wp * 1.15 + uTime * 0.32) / 1.5);
+        float oct2 = 0.5 + 0.5 * (gyroid(wp * 2.45 - uTime * 0.48) / 1.5);
+        float gran = clamp(oct1 * 0.65 + oct2 * 0.35, 0.0, 1.0);
+        vec3 rim = vec3(0.84, 0.42, 0.14);
+        vec3 mid = vec3(0.99, 0.76, 0.38);
+        vec3 hot = vec3(1.00, 0.98, 0.91);
+        vec3 col = mix(rim, mid, smoothstep(0.0, 0.62, ndv));
+        col = mix(col, hot, smoothstep(0.52, 0.96, ndv));
+        col += mix(vec3(-0.07, -0.04, -0.02), vec3(0.14, 0.09, 0.03), gran);
+        col += pow(1.0 - ndv, 2.3) * vec3(1.15, 0.56, 0.16);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  const sunOrb = new THREE.Mesh(new THREE.SphereGeometry(4.2, 24, 18), sunMat);
+  const sunOrb = new THREE.Mesh(new THREE.SphereGeometry(4.2, 36, 28), sunMat);
   coreGroup.add(sunOrb);
 
   // ---- Orbital rings: ALL 11 curved tubes + 11 arrowheads merged into 1 draw call,
@@ -739,6 +830,8 @@ export function createScene(
   });
 
   // ---- Live Orbiting Bodies + Luminous Trails
+  const trailGlowTex = glowTexture('rgba(255,255,255,1)', 'rgba(210,230,255,0.65)', 64);
+
   function buildTrail(count: number, colorHex: string, size: number, opacity: number) {
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
@@ -754,7 +847,7 @@ export function createScene(
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const mat = new THREE.PointsMaterial({
       size,
-      map: glowTexture('rgba(255,255,255,1)', 'rgba(210,230,255,0.65)', 64),
+      map: trailGlowTex,
       transparent: true,
       opacity,
       depthWrite: false,
@@ -801,12 +894,22 @@ export function createScene(
   const dsStreaks = dsStreakSpecs.map((sp) => {
     const segs = 28;
     const arr = new Float32Array(segs * 3);
+    const col = new Float32Array(segs * 3);
+    const baseCol = new THREE.Color(sp.color);
+    for (let i = 0; i < segs; i++) {
+      const fade = 1 - i / (segs - 1);
+      const w = fade * fade;
+      col[i * 3] = baseCol.r * w;
+      col[i * 3 + 1] = baseCol.g * w;
+      col[i * 3 + 2] = baseCol.b * w;
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const line = new THREE.Line(
       geo,
       new THREE.LineBasicMaterial({
-        color: sp.color,
+        vertexColors: true,
         transparent: true,
         opacity: sp.opacity,
         blending: THREE.AdditiveBlending,
@@ -947,7 +1050,8 @@ export function createScene(
           spine.y + norm2.y * (aBelt.y + sway)
         );
         mat3 R = rotXYZ(vec3(uTime * aSpin.x + aSpin.w, uTime * aSpin.y, uTime * aSpin.z));
-        vec3 localPos = R * (position * aScale * edgeFade);
+        float sizeGrad = 0.62 + clamp(u, 0.0, 1.0) * 0.78;
+        vec3 localPos = R * (position * aScale * sizeGrad * edgeFade);
         vec3 n = normalize(R * normal);
         float ndl = max(0.0, dot(n, normalize(vec3(-0.35, 0.85, 0.4))));
         float rim = max(0.0, dot(n, normalize(vec3(0.7, 0.25, -0.65)))) * 0.35;
@@ -1099,6 +1203,9 @@ export function createScene(
   // and localStorage; drag back to bottom-right or double-click to return).
   pinEl.className = 'pin is-docked';
   pinEl.removeAttribute('aria-hidden');
+  pinEl.setAttribute('role', 'button');
+  pinEl.tabIndex = 0;
+  pinEl.setAttribute('aria-label', 'You are here map pin. Drag onto map or press Enter to reset.');
   pinEl.title = 'Drag onto the map to mark where we are (double-click to reset)';
   pinEl.innerHTML =
     '<span class="pin-hint" aria-hidden="true">drag onto map →</span><span class="pin-body"><svg class="pin-svg" viewBox="0 0 20 26" aria-hidden="true"><path d="M10 0C4.48 0 0 4.48 0 10c0 6.8 10 16 10 16s10-9.2 10-16C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg><span class="pin-label">You are here</span></span>';
@@ -1268,11 +1375,19 @@ export function createScene(
     if (pinWorldPos !== null) setPinWorld(null);
   };
 
+  const onPinKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (pinWorldPos !== null) setPinWorld(null);
+  };
+
   pinEl.addEventListener('pointerdown', onPinDown);
   pinEl.addEventListener('pointermove', onPinMove);
   pinEl.addEventListener('pointerup', onPinUp);
   pinEl.addEventListener('pointercancel', onPinUp);
   pinEl.addEventListener('dblclick', onPinDblClick);
+  pinEl.addEventListener('keydown', onPinKeyDown);
   syncPinClasses();
 
   // Station captions (all 10 meme captions)
@@ -1333,6 +1448,7 @@ export function createScene(
   }) => {
     const el = document.createElement('div');
     el.className = cfg.className;
+    el.setAttribute('aria-hidden', 'true');
     if (cfg.body) el.dataset.body = cfg.body;
     el.innerHTML = cfg.html;
     labelLayer.appendChild(el);
@@ -1386,6 +1502,7 @@ export function createScene(
   QWEN_MODELS.forEach((m, idx) => {
     const el = document.createElement('div');
     el.className = 'label label-size';
+    el.setAttribute('aria-hidden', 'true');
     el.dataset.body = 'qwen';
     el.textContent = m.size;
     labelLayer.appendChild(el);
@@ -1474,6 +1591,7 @@ export function createScene(
   // Whisper-clean 3D-anchored label right under the golden Frontier Core (Helix mode only)
   const helixCoreLabel = document.createElement('div');
   helixCoreLabel.className = 'label-helix-core';
+  helixCoreLabel.setAttribute('aria-hidden', 'true');
   const helixCoreTitle = document.createElement('span');
   helixCoreTitle.className = 'hc-title';
   helixCoreTitle.textContent = 'FRONTIER';
@@ -1490,6 +1608,7 @@ export function createScene(
   const helixYearEls = helixLayer.yearAnchors().map((anchor) => {
     const el = document.createElement('div');
     el.className = 'label-helix-year';
+    el.setAttribute('aria-hidden', 'true');
     el.textContent = anchor.label;
     labelLayer.appendChild(el);
     return { anchor, el };
@@ -1513,6 +1632,48 @@ export function createScene(
 
   const mastheadEl = document.querySelector<HTMLElement>('.masthead');
   const footnoteEl = document.querySelector<HTMLElement>('.footnote');
+  let dockEl: HTMLElement | null = null;
+  let toolbarEl: HTMLElement | null = null;
+  let cachedDockCollapsed = false;
+  let cachedDockTop = 0;
+  let cachedToolbarBottom = 0;
+  let uiResizeObserver: ResizeObserver | null = null;
+  let dockClassObserver: MutationObserver | null = null;
+
+  const measureHelixChrome = () => {
+    cachedDockCollapsed = dockEl?.classList.contains('is-collapsed') ?? false;
+    cachedDockTop = !cachedDockCollapsed && dockEl ? dockEl.getBoundingClientRect().top : 0;
+    cachedToolbarBottom = toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0;
+  };
+
+  const ensureHelixChromeObserved = () => {
+    let foundNew = false;
+    if (!dockEl) {
+      dockEl = document.getElementById('helix-dock');
+      if (dockEl) {
+        foundNew = true;
+        if (typeof ResizeObserver !== 'undefined') {
+          uiResizeObserver ??= new ResizeObserver(measureHelixChrome);
+          uiResizeObserver.observe(dockEl);
+        }
+        if (typeof MutationObserver !== 'undefined') {
+          dockClassObserver = new MutationObserver(measureHelixChrome);
+          dockClassObserver.observe(dockEl, { attributes: true, attributeFilter: ['class'] });
+        }
+      }
+    }
+    if (!toolbarEl) {
+      toolbarEl = document.querySelector<HTMLElement>('.helix-toolbar');
+      if (toolbarEl) {
+        foundNew = true;
+        if (typeof ResizeObserver !== 'undefined') {
+          uiResizeObserver ??= new ResizeObserver(measureHelixChrome);
+          uiResizeObserver.observe(toolbarEl);
+        }
+      }
+    }
+    if (foundNew) measureHelixChrome();
+  };
 
   function measureUi() {
     const w = window.innerWidth;
@@ -1548,15 +1709,27 @@ export function createScene(
       halfW: Math.max(80, (right - left) / 2),
       halfH: Math.max(80, (bottom - top) / 2),
     };
+    ensureHelixChromeObserved();
+    measureHelixChrome();
     invalidateCycleLabelMetrics();
   }
+
+  let lastViewW = -1;
+  let lastViewH = -1;
+  let lastLensX = NaN;
+  let lastLensY = NaN;
 
   const resize = () => {
     width = window.innerWidth;
     height = window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
+    starFar.mat.uniforms.uDpr.value = dpr;
+    starMid.mat.uniforms.uDpr.value = dpr;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    lastViewW = -1;
     const cr = canvas.getBoundingClientRect();
     canvasLeft = cr.left;
     canvasTop = cr.top;
@@ -1566,6 +1739,7 @@ export function createScene(
   };
   resize();
   window.addEventListener('resize', resize);
+  window.visualViewport?.addEventListener('resize', resize);
 
   // ---------------------------------------------------------------------------
   // Picking & Hover
@@ -1614,8 +1788,13 @@ export function createScene(
   let last = performance.now();
   let time = 2; // clean starting state where DeepSeek is soaring near top-left & Gemini near top
   let hoveredId: BodyId | null = null;
+  let hoveredHelixId: string | null = null;
   let pinStation: number | null = null;
   let captionActive = -1;
+  let helixMix = motion.mode === 'helix' ? 1 : 0;
+  let trailsBuilt = false;
+  let contextLost = false;
+  const lastCoreHit = { sx: 0, sy: 0, r: 0, onScreen: false };
 
   const applyActiveStation = (idx: number) => {
     if (idx === captionActive) return;
@@ -1664,7 +1843,18 @@ export function createScene(
       compact: narrow,
     });
 
-    camera.setViewOffset(width, height, pose.lensX, pose.lensY, width, height);
+    if (
+      width !== lastViewW ||
+      height !== lastViewH ||
+      Math.abs(pose.lensX - lastLensX) > 1e-4 ||
+      Math.abs(pose.lensY - lastLensY) > 1e-4
+    ) {
+      lastViewW = width;
+      lastViewH = height;
+      lastLensX = pose.lensX;
+      lastLensY = pose.lensY;
+      camera.setViewOffset(width, height, pose.lensX, pose.lensY, width, height);
+    }
     camera.position.set(pose.x, pose.y, pose.z);
     camera.lookAt(pose.lx, pose.ly, pose.lz);
     camera.updateMatrixWorld();
@@ -1688,7 +1878,19 @@ export function createScene(
 
     // ---- Solar core subtle breathing, growth with Frontier Index, and starfield flight
     const isHelix = motion.mode === 'helix';
-    cycleGroup.visible = !isHelix;
+    const targetMix = isHelix ? 1 : 0;
+    if (motion.reduced) {
+      helixMix = targetMix;
+    } else if (helixMix !== targetMix) {
+      const mixStep = dt / 0.35;
+      helixMix =
+        targetMix > helixMix ? Math.min(1, helixMix + mixStep) : Math.max(0, helixMix - mixStep);
+    }
+    const mixEase = helixMix * helixMix * (3 - 2 * helixMix);
+    cycleGroup.visible = helixMix < 0.45;
+    cycleGroup.scale.setScalar(1 - 0.08 * mixEase);
+    helixLayer.group.scale.setScalar(0.88 + 0.12 * mixEase);
+
     const coreTarget = isHelix ? helixLayer.corePosition(helixState) : { x: HUB_X, y: 1.2, z: HUB_Z };
     const coreLerp = motion.reduced ? 1 : 1 - Math.exp(-dt * 11);
     coreGroup.position.x += (coreTarget.x - coreGroup.position.x) * coreLerp;
@@ -1710,11 +1912,13 @@ export function createScene(
     sunOrb.rotation.y = time * 0.14;
     coreGlow.material.opacity = (isHelix ? 0.62 + frontierFrac * 0.34 : 0.78) + corePulse * 0.08;
     coreGlow.scale.setScalar((isHelix ? 15 + frontierFrac * 28 : 27) + corePulse * 3.0);
+    coreInnerCorona.material.opacity = (isHelix ? 0.7 + frontierFrac * 0.26 : 0.88) + corePulse * 0.08;
+    coreInnerCorona.scale.setScalar((isHelix ? 7.5 + frontierFrac * 12 : 13) + corePulse * 1.1);
     coreCoronaRing.visible = !isHelix;
     coreCoronaRing.rotation.z = time * 0.12;
     coreCoronaRing.scale.setScalar(1 + corePulse * 0.045);
 
-    helixLayer.update(helixState, time, dt, simDt, isHelix, camera);
+    helixLayer.update(helixState, time, dt, simDt, isHelix || helixMix > 0.01, camera);
 
     const setLayerStyle = (el: HTMLElement, xform: string, op: string) => {
       if (el.dataset._tf !== xform) {
@@ -1727,6 +1931,7 @@ export function createScene(
       }
     };
 
+    const enteredHelix = isHelix && !wasHelix;
     if (!isHelix && wasHelix) {
       for (const entry of helixModelEls.values()) {
         entry.hasPos = false;
@@ -1735,13 +1940,16 @@ export function createScene(
     wasHelix = isHelix;
 
     if (isHelix) {
+      if (!dockEl || !toolbarEl) ensureHelixChromeObserved();
+      const curDockCollapsed = dockEl?.classList.contains('is-collapsed') ?? false;
+      if (enteredHelix || curDockCollapsed !== cachedDockCollapsed) {
+        measureHelixChrome();
+      }
       const activeModels = helixLayer.activeModels(helixState);
       const seenLabs = new Set<LabId>();
-      const dockEl = document.getElementById('helix-dock');
-      const toolbarEl = document.querySelector<HTMLElement>('.helix-toolbar');
-      const dockCollapsed = dockEl?.classList.contains('is-collapsed') ?? false;
-      const dockTop = !dockCollapsed && dockEl ? dockEl.getBoundingClientRect().top : 0;
-      const toolbarBottom = toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0;
+      const dockCollapsed = cachedDockCollapsed;
+      const dockTop = cachedDockTop;
+      const toolbarBottom = cachedToolbarBottom;
       const topCutoffY = narrow
         ? Math.max(60, toolbarBottom > 40 ? toolbarBottom + 10 : 124)
         : 52;
@@ -1811,6 +2019,15 @@ export function createScene(
             b: coreY + coreH,
             cx: coreProj.sx,
             cy: coreY + coreH / 2,
+          }
+        : null;
+      const sunHalf = (18 + frontierFrac * 7) * coreScale;
+      const sunBox = coreProj.onScreen
+        ? {
+            cx: coreProj.sx,
+            cy: coreProj.sy,
+            halfW: sunHalf,
+            halfH: sunHalf,
           }
         : null;
 
@@ -1958,7 +2175,7 @@ export function createScene(
       for (let iter = 0; iter < maxIter; iter++) {
         let moved = false;
 
-        // 1) Keep every label clear of the fixed Frontier Core label
+        // 1) Keep every label clear of the fixed Frontier Core label and golden Sun orb
         if (coreBox) {
           const coreHalfW = (coreBox.r - coreBox.l) / 2;
           const coreHalfH = (coreBox.b - coreBox.t) / 2;
@@ -1967,6 +2184,20 @@ export function createScene(
             const minDy = it.h / 2 + coreHalfH + gapY;
             const dirY = it.anchorY >= coreBox.cy ? 1 : -1;
             const push = pushVector(it.cx - coreBox.cx, it.cy - coreBox.cy, minDx, minDy, dirY);
+            if (push) {
+              moved = true;
+              it.cx += push[0];
+              it.cy += push[1];
+              clampItem(it);
+            }
+          }
+        }
+        if (sunBox) {
+          for (const it of visibleItems) {
+            const minDx = it.w / 2 + sunBox.halfW + gapX;
+            const minDy = it.h / 2 + sunBox.halfH + gapY;
+            const dirY = it.anchorY >= sunBox.cy ? 1 : -1;
+            const push = pushVector(it.cx - sunBox.cx, it.cy - sunBox.cy, minDx, minDy, dirY);
             if (push) {
               moved = true;
               it.cx += push[0];
@@ -2037,17 +2268,38 @@ export function createScene(
 
       renderer.render(scene, camera);
 
-      // Hover check on the golden Frontier Core in Helix mode
+      // Hover check on the golden Frontier Core and active models in Helix mode
+      const coreHitR = (18 + frontierFrac * 10) * clampN(coreProj.scale, 0.75, 1.3);
+      lastCoreHit.sx = coreProj.sx + canvasLeft;
+      lastCoreHit.sy = coreProj.sy + canvasTop;
+      lastCoreHit.r = coreHitR;
+      lastCoreHit.onScreen = coreProj.onScreen;
+
       const overCore =
         !motion.dragging &&
         motion.pointerX >= 0 &&
         motion.pointerY >= 0 &&
         coreProj.onScreen &&
-        Math.hypot(motion.pointerX - coreProj.sx, motion.pointerY - coreProj.sy) <
-          (18 + frontierFrac * 10) * clampN(coreProj.scale, 0.75, 1.3);
+        Math.hypot(motion.pointerX - lastCoreHit.sx, motion.pointerY - lastCoreHit.sy) < coreHitR;
       if (overCore !== helixCoreHovered) {
         helixCoreHovered = overCore;
         hooks.onHelixCoreHover?.(overCore);
+      }
+
+      let nextHelixHit: TimedRelease | null = null;
+      if (!motion.dragging && motion.pointerX >= 0 && motion.pointerY >= 0 && !overCore) {
+        nextHelixHit = helixLayer.pickActive(
+          motion.pointerX,
+          motion.pointerY,
+          camera,
+          { left: canvasLeft, top: canvasTop, width: canvasW, height: canvasH },
+          helixState,
+        );
+      }
+      const nextHelixId = nextHelixHit?.id ?? null;
+      if (nextHelixId !== hoveredHelixId) {
+        hoveredHelixId = nextHelixId;
+        hooks.onHelixHover?.(nextHelixHit);
       }
 
       if (hoveredId !== null) {
@@ -2055,10 +2307,18 @@ export function createScene(
         setHover(null);
       }
       return;
-    } else if (helixCoreHovered) {
-      helixCoreHovered = false;
-      hooks.onHelixCoreHover?.(false);
+    } else {
+      if (helixCoreHovered) {
+        helixCoreHovered = false;
+        hooks.onHelixCoreHover?.(false);
+      }
+      if (hoveredHelixId !== null) {
+        hoveredHelixId = null;
+        hooks.onHelixHover?.(null);
+      }
     }
+
+    const rebuildTrails = simDt > 0 || !trailsBuilt;
 
     // ---- DeepSeek live comet + multi-stream plasma tail
     const dsPos = outerPosition(time);
@@ -2071,45 +2331,47 @@ export function createScene(
     dsComa.material.opacity = 0.42 + dsHype * 0.44;
     dsComa.scale.setScalar(20 + dsHype * 11);
 
-    for (let i = 0; i < dsTrailMain.count; i++) {
-      const p = outerPosition(time - i * 0.14);
-      dsTrailMain.pos[i * 3] = p.x;
-      dsTrailMain.pos[i * 3 + 1] = p.y - 0.15;
-      dsTrailMain.pos[i * 3 + 2] = p.z;
-    }
-    dsTrailMain.geo.attributes.position.needsUpdate = true;
-
-    for (let i = 0; i < dsTrailDust.count; i++) {
-      const p = outerPosition(time - i * 0.2);
-      const spread = (i / dsTrailDust.count) * 4.5;
-      dsTrailDust.pos[i * 3] = p.x + Math.sin(i * 3.7 + time * 0.6) * spread;
-      dsTrailDust.pos[i * 3 + 1] = p.y + Math.cos(i * 2.3) * spread * 0.35;
-      dsTrailDust.pos[i * 3 + 2] = p.z + Math.cos(i * 4.1 + time * 0.5) * spread;
-    }
-    dsTrailDust.geo.attributes.position.needsUpdate = true;
-
-    // Update the 3 iconic curved blue speed streaks trailing behind DeepSeek
-    // Sample the trail spine once (29 points) instead of 2*3*28 = 168 redundant calls.
-    const streakSegs = dsStreaks[0].segs;
-    for (let i = 0; i < streakSegs; i++) {
-      const p = outerPosition(time - i * 0.28);
-      const pNext = outerPosition(time - i * 0.28 - 0.12);
-      const tx = p.x - pNext.x;
-      const tz = p.z - pNext.z;
-      const len = Math.hypot(tx, tz) || 1;
-      const nx = -tz / len;
-      const nz = tx / len;
-      const tSpread = 1 + (i / streakSegs) * 0.75;
-      for (let s = 0; s < dsStreaks.length; s++) {
-        const sk = dsStreaks[s];
-        const spread = sk.offset * tSpread;
-        sk.arr[i * 3] = p.x + nx * spread;
-        sk.arr[i * 3 + 1] = p.y - 0.1;
-        sk.arr[i * 3 + 2] = p.z + nz * spread;
+    if (rebuildTrails) {
+      for (let i = 0; i < dsTrailMain.count; i++) {
+        const p = outerPosition(time - i * 0.14);
+        dsTrailMain.pos[i * 3] = p.x;
+        dsTrailMain.pos[i * 3 + 1] = p.y - 0.15;
+        dsTrailMain.pos[i * 3 + 2] = p.z;
       }
-    }
-    for (let s = 0; s < dsStreaks.length; s++) {
-      dsStreaks[s].geo.attributes.position.needsUpdate = true;
+      dsTrailMain.geo.attributes.position.needsUpdate = true;
+
+      for (let i = 0; i < dsTrailDust.count; i++) {
+        const p = outerPosition(time - i * 0.2);
+        const spread = (i / dsTrailDust.count) * 4.5;
+        dsTrailDust.pos[i * 3] = p.x + Math.sin(i * 3.7 + time * 0.6) * spread;
+        dsTrailDust.pos[i * 3 + 1] = p.y + Math.cos(i * 2.3) * spread * 0.35;
+        dsTrailDust.pos[i * 3 + 2] = p.z + Math.cos(i * 4.1 + time * 0.5) * spread;
+      }
+      dsTrailDust.geo.attributes.position.needsUpdate = true;
+
+      // Update the 3 iconic curved blue speed streaks trailing behind DeepSeek
+      // Sample the trail spine once (29 points) instead of 2*3*28 = 168 redundant calls.
+      const streakSegs = dsStreaks[0].segs;
+      for (let i = 0; i < streakSegs; i++) {
+        const p = outerPosition(time - i * 0.28);
+        const pNext = outerPosition(time - i * 0.28 - 0.12);
+        const tx = p.x - pNext.x;
+        const tz = p.z - pNext.z;
+        const len = Math.hypot(tx, tz) || 1;
+        const nx = -tz / len;
+        const nz = tx / len;
+        const tSpread = 1 + (i / streakSegs) * 0.75;
+        for (let s = 0; s < dsStreaks.length; s++) {
+          const sk = dsStreaks[s];
+          const spread = sk.offset * tSpread;
+          sk.arr[i * 3] = p.x + nx * spread;
+          sk.arr[i * 3 + 1] = p.y - 0.1;
+          sk.arr[i * 3 + 2] = p.z + nz * spread;
+        }
+      }
+      for (let s = 0; s < dsStreaks.length; s++) {
+        dsStreaks[s].geo.attributes.position.needsUpdate = true;
+      }
     }
 
     // ---- Gemini live orbiter (dynamically brightens on launch, dims when ignored!)
@@ -2124,47 +2386,70 @@ export function createScene(
     gemComa.scale.setScalar(16 + gemLum * 14);
     bodyPositions.set('gemini', gemPos);
 
-    for (let i = 0; i < gemTrail.count; i++) {
-      const p = geminiOuterPosition(time - i * 0.12);
-      gemTrail.pos[i * 3] = p.x;
-      gemTrail.pos[i * 3 + 1] = p.y - 0.2;
-      gemTrail.pos[i * 3 + 2] = p.z;
+    if (rebuildTrails) {
+      for (let i = 0; i < gemTrail.count; i++) {
+        const p = geminiOuterPosition(time - i * 0.12);
+        gemTrail.pos[i * 3] = p.x;
+        gemTrail.pos[i * 3 + 1] = p.y - 0.2;
+        gemTrail.pos[i * 3 + 2] = p.z;
+      }
+      gemTrail.geo.attributes.position.needsUpdate = true;
     }
-    gemTrail.geo.attributes.position.needsUpdate = true;
 
     // ---- Inner Rotation live orbiters (GPT + Claude orbiting opposite on the same ring!)
     const gp = gptPosition(time);
     gptLive.position.set(gp.x, gp.y, gp.z);
     gptLive.material.rotation = -time * 0.22; // smooth in-plane rotation, never disappears edge-on
     bodyPositions.set('gpt', gp);
-    for (let i = 0; i < gptTrail.count; i++) {
-      const p = gptPosition(time - i * 0.1);
-      gptTrail.pos[i * 3] = p.x;
-      gptTrail.pos[i * 3 + 1] = p.y - 0.2;
-      gptTrail.pos[i * 3 + 2] = p.z;
+    if (rebuildTrails) {
+      for (let i = 0; i < gptTrail.count; i++) {
+        const p = gptPosition(time - i * 0.1);
+        gptTrail.pos[i * 3] = p.x;
+        gptTrail.pos[i * 3 + 1] = p.y - 0.2;
+        gptTrail.pos[i * 3 + 2] = p.z;
+      }
+      gptTrail.geo.attributes.position.needsUpdate = true;
     }
-    gptTrail.geo.attributes.position.needsUpdate = true;
 
     const cl = claudePosition(time);
     claudeLive.position.set(cl.x, cl.y, cl.z);
     claudeLive.material.rotation = time * 0.16;
     bodyPositions.set('claude', cl);
-    for (let i = 0; i < claudeTrail.count; i++) {
-      const p = claudePosition(time - i * 0.1);
-      claudeTrail.pos[i * 3] = p.x;
-      claudeTrail.pos[i * 3 + 1] = p.y - 0.2;
-      claudeTrail.pos[i * 3 + 2] = p.z;
+    if (rebuildTrails) {
+      for (let i = 0; i < claudeTrail.count; i++) {
+        const p = claudePosition(time - i * 0.1);
+        claudeTrail.pos[i * 3] = p.x;
+        claudeTrail.pos[i * 3 + 1] = p.y - 0.2;
+        claudeTrail.pos[i * 3 + 2] = p.z;
+      }
+      claudeTrail.geo.attributes.position.needsUpdate = true;
+      trailsBuilt = true;
     }
-    claudeTrail.geo.attributes.position.needsUpdate = true;
 
-    // ---- Landmark illumination as orbiters sweep past
+    // ---- Landmark illumination as orbiters sweep past (attenuated when live orbiter overlaps)
+    const gAng = gptAngle(time);
+    const cAng = claudeAngle(time);
+    const gemAng = geminiAngle(time);
     for (const lm of landmarkSprites) {
       const st = STATIONS[lm.stationIndex];
       const prox = stationProximity(st, time);
       const pinned = pinStation === lm.stationIndex ? 1 : 0;
       const boost = Math.max(prox, pinned);
       const isGhost = st.ring === 'deepseek' || st.ring === 'revolution';
-      lm.sprite.material.opacity = isGhost ? 0.52 + boost * 0.44 : 0.78 + boost * 0.22;
+      let ringDist: number;
+      if (st.ring === 'rotation') {
+        ringDist = Math.min(
+          Math.abs(angularDiff(gAng, st.angle)),
+          Math.abs(angularDiff(cAng, st.angle)),
+        );
+      } else if (st.ring === 'revolution') {
+        ringDist = Math.abs(angularDiff(gemAng, st.angle));
+      } else {
+        ringDist = Math.abs(angularDiff(dsAng, st.angle));
+      }
+      const liveOverlap = clampN(1 - ringDist / 0.32, 0, 1);
+      const baseOp = isGhost ? 0.52 + boost * 0.44 : 0.78 + boost * 0.22;
+      lm.sprite.material.opacity = baseOp * (1 - 0.55 * liveOverlap);
       lm.sprite.scale.setScalar(lm.baseScale * (1 + boost * 0.14));
       if (lm.kind === 'claude') {
         lm.sprite.material.rotation = time * 0.1;
@@ -2413,12 +2698,6 @@ export function createScene(
       }
     }
 
-    // Keep unused references clean
-    void gptAngle;
-    void claudeAngle;
-    void geminiAngle;
-    void DEEPSEEK_PERIOD;
-
     renderer.render(scene, camera);
 
     // Hover pick every frame
@@ -2445,10 +2724,25 @@ export function createScene(
       hoveredId = null;
       setHover(null);
     }
+    if (hoveredHelixId !== null) {
+      hoveredHelixId = null;
+      hooks.onHelixHover?.(null);
+    }
+    if (helixCoreHovered) {
+      helixCoreHovered = false;
+      hooks.onHelixCoreHover?.(false);
+    }
   };
   const onClick = (ev: PointerEvent) => {
     if (motion.dragging || motion.dragMoved > 5) return;
     if (motion.mode === 'helix') {
+      const hitCore =
+        lastCoreHit.onScreen &&
+        Math.hypot(ev.clientX - lastCoreHit.sx, ev.clientY - lastCoreHit.sy) < lastCoreHit.r;
+      if (hitCore) {
+        hooks.onHelixCoreClick?.();
+        return;
+      }
       const hit = helixLayer.pickActive(
         ev.clientX,
         ev.clientY,
@@ -2464,9 +2758,39 @@ export function createScene(
     hooks.onSelect(id);
   };
 
+  const onContextLost = (ev: Event) => {
+    ev.preventDefault();
+    contextLost = true;
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    if (!document.hidden && !raf) {
+      last = performance.now();
+      raf = requestAnimationFrame(animate);
+    }
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    } else if (!contextLost && !raf) {
+      last = performance.now();
+      raf = requestAnimationFrame(animate);
+    }
+  };
+
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   canvas.addEventListener('pointerleave', onPointerLeave);
   canvas.addEventListener('click', onClick);
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   raf = requestAnimationFrame((n) => {
     last = n;
@@ -2476,16 +2800,24 @@ export function createScene(
   return {
     dispose() {
       cancelAnimationFrame(raf);
+      raf = 0;
       window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('click', onClick);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       pinEl.removeEventListener('pointerdown', onPinDown);
       pinEl.removeEventListener('pointermove', onPinMove);
       pinEl.removeEventListener('pointerup', onPinUp);
       pinEl.removeEventListener('pointercancel', onPinUp);
       pinEl.removeEventListener('dblclick', onPinDblClick);
+      pinEl.removeEventListener('keydown', onPinKeyDown);
       window.removeEventListener('hashchange', onHashChange);
+      uiResizeObserver?.disconnect();
+      dockClassObserver?.disconnect();
       helixLayer.dispose();
       renderer.dispose();
     },
@@ -2534,6 +2866,7 @@ export function createScene(
     time: () => time,
     setTime: (t: number) => {
       time = t;
+      trailsBuilt = false;
     },
     setStation: (index: number | null) => {
       pinStation = index;

@@ -121,9 +121,9 @@ export function createOrbit(motion: MotionState): OrbitController {
   // one must still move the camera, so only real chrome (Pause / Sound / Helix UI)
   // blocks the pointer. A click after a real drag is swallowed below.
   const isUi = (target: EventTarget | null): boolean =>
-    target instanceof Element && !!target.closest('.controls, .pin, .helix-ui, a');
+    target instanceof Element && !!target.closest('.controls, .pin, .helix-ui, .info-popover, a');
   const isControl = (target: EventTarget | null): boolean =>
-    target instanceof Element && !!target.closest('.controls, .helix-ui');
+    target instanceof Element && !!target.closest('.controls, .helix-ui, .info-popover');
 
   const syncCursor = () => {
     if (!app) return;
@@ -403,8 +403,9 @@ export function createOrbit(motion: MotionState): OrbitController {
     ev.preventDefault();
     cancelTween();
     const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? window.innerHeight : 1;
+    const pinchBoost = ev.ctrlKey ? 5 : 1;
     // Scroll up (deltaY < 0) lowers depth, moving the camera closer.
-    depthTarget = clamp(depthTarget + ev.deltaY * unit * WHEEL_ZOOM, -1, 1);
+    depthTarget = clamp(depthTarget + ev.deltaY * unit * pinchBoost * WHEEL_ZOOM, -1, 1);
     if (motion.reduced) motion.depth = depthTarget;
     touched = true;
   };

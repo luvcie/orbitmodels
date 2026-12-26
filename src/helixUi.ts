@@ -7,6 +7,7 @@ import {
   LABS,
   LAB_ORDER,
   TIMED_RELEASES,
+  TIMELINE_SPLIT_T,
   YEAR_TICKS,
   activeReleasesAt,
   costPerIndex,
@@ -29,6 +30,7 @@ import type { HelixLens, HelixState, HelixView } from './helix';
 export interface HelixUiHandle {
   sync(state: HelixState): void;
   setPlaying(on: boolean): void;
+  togglePlay(): void;
   isPlaying(): boolean;
   playbackSpeed(): number;
   setCardOpen(open: boolean): void;
@@ -44,8 +46,8 @@ const SPEED_STEPS = [0.5, 1, 2, 4] as const;
 function subtitleFor(state: HelixState): string {
   if (state.view === 'full') return 'Full 2012-2026 ascending helical trajectory';
   return state.lens === 'intelligence'
-    ? 'Closer to core = higher Intelligence Index'
-    : 'Closer to core = lower $/Intelligence (best value)';
+    ? 'Closer to core = higher Intelligence Index · Drag to tilt'
+    : 'Closer to core = lower $/Intelligence (best value) · Drag to tilt';
 }
 
 const GPT4_ENTRY = TIMED_RELEASES.find((r) => r.id === 'gpt-4') ?? TIMED_RELEASES[0];
@@ -196,16 +198,27 @@ export function createHelixUi(
 
   const setDockOpen = (open: boolean) => {
     dockOpen = open;
+    root.classList.toggle('is-dock-collapsed', !open);
     dockEl.classList.toggle('is-collapsed', !open);
     dockEl.setAttribute('aria-hidden', String(!open));
     dockMiniEl.classList.toggle('is-visible', !open);
     dockMiniEl.setAttribute('aria-hidden', String(open));
-    if (open) requestAnimationFrame(() => drawCurve());
+    if (open) {
+      requestAnimationFrame(() => {
+        measureWrap();
+        drawCurve();
+      });
+    }
   };
 
   const syncPlayButtons = () => {
+    const label = playing ? 'Pause timeline' : 'Play timeline';
     playBtn.setAttribute('aria-pressed', String(playing));
+    playBtn.setAttribute('aria-label', label);
+    playBtn.title = label;
     miniPlayBtn.setAttribute('aria-pressed', String(playing));
+    miniPlayBtn.setAttribute('aria-label', label);
+    miniPlayBtn.title = label;
   };
 
   const renderCard = () => {
@@ -215,7 +228,7 @@ export function createHelixUi(
     if (rel.id === lastCardKey) return;
     lastCardKey = rel.id;
     const meta = orgMeta(rel.lab);
-    const tag = rel.openWeights ? 'Open' : 'Closed';
+    const tag = rel.kind === 'paper' ? 'Paper' : rel.openWeights ? 'Open' : 'Closed';
     const cptVal = costPerIndex(rel);
     const cpt = cptVal === null ? 'N/A' : `${formatCostPerPt(cptVal)} / pt`;
     cardEl.innerHTML = `
@@ -268,22 +281,40 @@ export function createHelixUi(
     cardEl.querySelector('.helix-card-close')?.addEventListener('click', () => setCardOpen(false));
   };
 
+  const effectiveChartLens = (): HelixLens => (state.view === 'full' ? 'intelligence' : state.lens);
+
   const renderLegend = () => {
-    const activeFlags = LAB_ORDER.map((id) => (labActiveReleaseAt(id, state.t) ? '1' : '0')).join('');
+    const chartLens = effectiveChartLens();
+    const isCostLens = chartLens === 'cost';
+    const activeRels = LAB_ORDER.map((id) => labActiveReleaseAt(id, state.t));
+    const activeFlags = activeRels
+      .map((rel) => (!rel ? '0' : isCostLens && costPerIndex(rel) === null ? 'u' : '1'))
+      .join('');
     const sel = state.selectedId ? TIMED_RELEASES.find((r) => r.id === state.selectedId) : null;
-    const key = `${activeFlags}|${state.soloLab ?? ''}|${sel?.lab ?? ''}`;
+    const key = `${chartLens}|${activeFlags}|${state.soloLab ?? ''}|${sel?.lab ?? ''}`;
     if (key === lastLegendKey) return;
     lastLegendKey = key;
 
-    legendEl.innerHTML = LAB_ORDER.map((id) => {
+    legendEl.innerHTML = LAB_ORDER.map((id, i) => {
       const lab = LABS[id];
-      const existsNow = labActiveReleaseAt(id, state.t) !== null;
+      const activeRel = activeRels[i];
+      const existsNow = activeRel !== null;
+      const unpricedInCost = isCostLens && activeRel !== null && costPerIndex(activeRel) === null;
       const isSolo = state.soloLab === id;
       const isSelectedLab = sel?.lab === id && state.soloLab === null;
-      const dim = !existsNow || (state.soloLab !== null && !isSolo);
-      const title = existsNow
-        ? `Select ${lab.name} at this date`
-        : `Jump to ${lab.name} first release`;
+      const dim = !existsNow || unpricedInCost || (state.soloLab !== null && !isSolo);
+      let title: string;
+      if (!existsNow) {
+        title = `Jump to ${lab.name} first release`;
+      } else if (isSolo) {
+        title = 'Click to show all labs';
+      } else if (unpricedInCost) {
+        title = `${lab.name}: no public API pricing at this date`;
+      } else if (isSelectedLab) {
+        title = `Click again to solo ${lab.name}`;
+      } else {
+        title = `Select ${lab.name} at this date`;
+      }
       return `<button type="button" class="helix-leg-btn${dim ? ' is-dim' : ''}${isSolo ? ' is-solo' : ''}${isSelectedLab ? ' is-picked' : ''}" data-lab="${id}" title="${title}">
         <i style="background:${lab.color}"></i>${lab.name}
       </button>`;
@@ -308,11 +339,21 @@ export function createHelixUi(
     }
   };
 
-  const resizeCanvas = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let wrapW = 0;
+  let wrapH = 0;
+  const measureWrap = () => {
     const rect = curveWrap.getBoundingClientRect();
-    const w = Math.max(200, Math.round(rect.width));
-    const h = Math.max(60, Math.round(rect.height));
+    if (rect.width > 0 && rect.height > 0) {
+      wrapW = Math.max(200, Math.round(rect.width));
+      wrapH = Math.max(60, Math.round(rect.height));
+    }
+  };
+
+  const resizeCanvas = () => {
+    if (wrapW === 0 || wrapH === 0) measureWrap();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = wrapW || 200;
+    const h = wrapH || 60;
     if (curveCanvas.width !== Math.round(w * dpr) || curveCanvas.height !== Math.round(h * dpr)) {
       curveCanvas.width = Math.round(w * dpr);
       curveCanvas.height = Math.round(h * dpr);
@@ -320,8 +361,6 @@ export function createHelixUi(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { w, h };
   };
-
-  const effectiveChartLens = (): HelixLens => (state.view === 'full' ? 'intelligence' : state.lens);
 
   const yForRelease = (rel: TimedRelease, ch: number): number | null => {
     if (effectiveChartLens() === 'intelligence') {
@@ -516,6 +555,18 @@ export function createHelixUi(
       ctx.globalAlpha = 1;
     }
 
+    // Subtle // compression break tick at Mar 2023 (2012-2023 compressed to 28% of axis)
+    const splitX = xOf(TIMELINE_SPLIT_T);
+    const axisY = PAD_T + ch;
+    ctx.beginPath();
+    ctx.moveTo(splitX - 3.5, axisY + 3);
+    ctx.lineTo(splitX - 0.5, axisY - 3);
+    ctx.moveTo(splitX + 0.5, axisY + 3);
+    ctx.lineTo(splitX + 3.5, axisY - 3);
+    ctx.strokeStyle = 'rgba(150, 162, 188, 0.52)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
     // Year axis labels (skip colliding ticks on very narrow viewports)
     ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
     ctx.fillStyle = 'rgba(150, 162, 188, 0.68)';
@@ -536,7 +587,8 @@ export function createHelixUi(
     const selectedRel = state.selectedId ? pool.find((r) => r.id === state.selectedId) ?? null : null;
     const refRel = selectedRel ?? nearestReleaseFor(state.t, state.soloLab);
     const idx = Math.max(0, pool.findIndex((r) => r.id === refRel.id));
-    const activeCount = activeReleasesAt(state.t).length;
+    const activeAtT = activeReleasesAt(state.t);
+    const activeCount = activeAtT.length;
     const atStart = idx <= 0;
     const atEnd = idx >= pool.length - 1;
 
@@ -560,12 +612,13 @@ export function createHelixUi(
     } else if (state.t < FIRST_PRICED_T) {
       readoutEl.textContent = `${activeCount} active · Pre-API academic era`;
     } else {
+      const pricedCount = activeAtT.filter((r) => costPerIndex(r) !== null).length;
       const bestPt = minCostPerIndexAt(state.t);
       const factor = Math.round(BASELINE_COST_PT / Math.max(0.001, bestPt));
       readoutEl.textContent =
-        factor >= 2
-          ? `${activeCount} active · Best ${formatCostPerPt(bestPt)}/pt (${factor}x cheaper)`
-          : `${activeCount} active · Best ${formatCostPerPt(bestPt)}/pt`;
+        state.t >= GPT4_ENTRY.t && factor >= 2
+          ? `${pricedCount} priced · Best ${formatCostPerPt(bestPt)}/pt (${factor}x cheaper vs GPT-4)`
+          : `${pricedCount} priced · Best ${formatCostPerPt(bestPt)}/pt`;
     }
   };
 
@@ -635,7 +688,8 @@ export function createHelixUi(
           ? `IDX ${hit.rel.index}`
           : `${formatCostPerPt(costPerIndex(hit.rel))}/pt`;
       hoverTipEl.textContent = `${formatIsoDate(hit.rel.date)} · ${hit.rel.model} · ${metric}`;
-      const clampedX = Math.max(94, Math.min(curveWrap.clientWidth - 94, hit.x));
+      const maxWrapW = wrapW || curveWrap.clientWidth;
+      const clampedX = Math.max(94, Math.min(maxWrapW - 94, hit.x));
       hoverTipEl.style.transform = `translate3d(${clampedX.toFixed(0)}px, ${Math.max(4, hit.y - 26).toFixed(0)}px, 0) translateX(-50%)`;
       hoverTipEl.classList.add('is-visible');
     } else {
@@ -699,12 +753,28 @@ export function createHelixUi(
   });
 
   const onResize = () => {
+    measureWrap();
     syncHeader();
     drawCurve();
   };
   window.addEventListener('resize', onResize);
 
+  let ro: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr && cr.width > 0 && cr.height > 0) {
+        wrapW = Math.max(200, Math.round(cr.width));
+        wrapH = Math.max(60, Math.round(cr.height));
+        drawCurve();
+      }
+    });
+    ro.observe(curveWrap);
+  }
+
+  measureWrap();
   setCardOpen(cardOpen);
+  root.classList.toggle('is-dock-collapsed', !dockOpen);
   renderLegend();
   renderCurveKey();
   renderCard();
@@ -734,13 +804,17 @@ export function createHelixUi(
       playing = on;
       syncPlayButtons();
     },
+    togglePlay,
     isPlaying: () => playing,
     playbackSpeed: () => SPEED_STEPS[speedIdx],
     setCardOpen,
     isCardOpen: () => cardOpen,
     setDockOpen,
     isDockOpen: () => dockOpen,
-    redraw: drawCurve,
+    redraw() {
+      measureWrap();
+      drawCurve();
+    },
     dispose() {
       curveWrap.removeEventListener('pointerdown', onCurveDown);
       curveWrap.removeEventListener('pointermove', onCurveMove);
@@ -748,6 +822,7 @@ export function createHelixUi(
       curveWrap.removeEventListener('pointerup', onCurveUp);
       curveWrap.removeEventListener('pointercancel', onCurveUp);
       window.removeEventListener('resize', onResize);
+      ro?.disconnect();
     },
   };
 }

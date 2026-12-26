@@ -388,7 +388,7 @@ check(
 );
 check(
   'Redundant Tilt in 3D subtitle text is removed',
-  h1.subtitle === 'Closer to core = higher Intelligence Index' && !/Tilt in 3D/i.test(h1.subtitle),
+  h1.subtitle.startsWith('Closer to core = higher Intelligence Index') && !/Tilt in 3D/i.test(h1.subtitle),
   h1.subtitle,
 );
 check(
@@ -512,10 +512,12 @@ check(
   'Cost / Intelligence lens brings Mistral 5 Flash much closer to core than GPT-6.3 Astra',
   costLens.lens === 'cost' &&
     costLens.mistralR < costLens.gptR - 40 &&
-    costLens.subtitle === 'Closer to core = lower $/Intelligence (best value)' &&
+    costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (best value)') &&
+    costLens.readout.includes('10 priced') &&
+    costLens.readout.includes('vs GPT-4') &&
     costLens.mistralMetric.includes('/ pt') &&
     costLens.visibleLabels === 10,
-  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) labels=${costLens.visibleLabels}`,
+  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
@@ -675,6 +677,30 @@ check(
   JSON.stringify(reselectedDesktop),
 );
 
+// 7c) Methodology & shortcuts popover (?) opens cleanly and closes on Escape
+await hPage.click('#info-toggle');
+await hPage.waitForTimeout(180);
+const infoOpen = await hPage.evaluate(() => ({
+  hidden: document.getElementById('info-popover')?.hidden ?? true,
+  expanded: document.getElementById('info-toggle')?.getAttribute('aria-expanded'),
+  textLen: (document.getElementById('info-popover')?.textContent?.trim() ?? '').length,
+}));
+await hPage.keyboard.press('Escape');
+await hPage.waitForTimeout(180);
+const infoClosed = await hPage.evaluate(() => ({
+  hidden: document.getElementById('info-popover')?.hidden ?? false,
+  expanded: document.getElementById('info-toggle')?.getAttribute('aria-expanded'),
+}));
+check(
+  'Methodology & shortcuts popover (?) opens with content and closes cleanly on Escape',
+  !infoOpen.hidden &&
+    infoOpen.expanded === 'true' &&
+    infoOpen.textLen > 120 &&
+    infoClosed.hidden &&
+    infoClosed.expanded === 'false',
+  JSON.stringify({ infoOpen, infoClosed }),
+);
+
 // 8) Switch back to Cycle mode cleanly
 await hPage.click('#mode-cycle');
 await hPage.waitForFunction(
@@ -712,6 +738,32 @@ check(
   shared.world ? `${shared.world.x},${shared.world.z}` : 'null',
 );
 await sharedCtx.close();
+
+// ===========================================================================
+// 1c. Shared Helix deep-link URL (#helix&lens=cost&m=deepseek-v4-1-flash)
+// ===========================================================================
+group('Helix deep-link URL');
+const deepCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+const deepPage = await deepCtx.newPage();
+wire(deepPage, 'deep-helix');
+await deepPage.goto(`${URL}#helix&lens=cost&m=deepseek-v4-1-flash`, { waitUntil: 'load' });
+await deepPage.waitForFunction(() => window.__orbit && window.__orbit.mode === 'helix');
+await deepPage.waitForTimeout(450);
+const deepState = await deepPage.evaluate(() => ({
+  mode: window.__orbit.mode,
+  lens: window.__orbit.scene.helixState().lens,
+  selectedId: window.__orbit.scene.helixState().selectedId,
+  cardModel: document.querySelector('.helix-card-model')?.textContent?.trim() ?? '',
+}));
+check(
+  'opening shared #helix&lens=cost&m=deepseek-v4-1-flash restores exact Helix lens and model',
+  deepState.mode === 'helix' &&
+    deepState.lens === 'cost' &&
+    deepState.selectedId === 'deepseek-v4-1-flash' &&
+    deepState.cardModel.includes('DeepSeek-V4.1'),
+  JSON.stringify(deepState),
+);
+await deepCtx.close();
 
 // ===========================================================================
 // 2. Desktop 1280x720
