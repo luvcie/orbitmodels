@@ -8,6 +8,8 @@ import type { MotionState } from './motion';
 import {
   LAB_ORDER,
   TIMED_RELEASES,
+  costPerIndex,
+  formatCostPerPt,
   frontierIndexAt,
   type LabId,
   type TimedRelease,
@@ -405,6 +407,7 @@ export interface SceneHooks {
   onHelixEmptyClick?: () => void;
   onHelixCoreHover?: (hovering: boolean) => void;
   onHelixCoreClick?: () => void;
+  onHelixStateChange?: (state: HelixState) => void;
 }
 
 export function createScene(
@@ -453,6 +456,7 @@ export function createScene(
       helixState: () => ({ ...fallbackHelix }),
       setHelixState(patch) {
         Object.assign(fallbackHelix, patch);
+        hooks.onHelixStateChange?.({ ...fallbackHelix });
       },
       helixActiveModels: () => [],
       qwenTagRects: () => [],
@@ -1286,7 +1290,7 @@ export function createScene(
   };
 
   const onHashChange = () => {
-    if (window.location.hash === '#helix') return;
+    if (window.location.hash.startsWith('#helix')) return;
     pinWorldPos = parsePinFromLocation();
     syncPinClasses();
   };
@@ -1602,6 +1606,7 @@ export function createScene(
   let lastCoreScoreText = '';
   let coreBaseW = 68;
   let coreBaseH = 26;
+  let coreAboveBlend = 0;
   let helixCoreHovered = false;
 
   // 3D-anchored year labels along the ascending spine (Full Helix view only)
@@ -1612,6 +1617,17 @@ export function createScene(
     el.textContent = anchor.label;
     labelLayer.appendChild(el);
     return { anchor, el };
+  });
+
+  // 6 pinned epoch callout labels along the Full Helix trajectory
+  const helixEpochEls = helixLayer.epochAnchors().map((anchor) => {
+    const el = document.createElement('div');
+    el.className = 'label-helix-epoch';
+    el.setAttribute('aria-hidden', 'true');
+    el.dataset.epoch = anchor.id;
+    el.textContent = anchor.label;
+    labelLayer.appendChild(el);
+    return { anchor, el, baseW: 0, baseH: 0 };
   });
 
   // ---------------------------------------------------------------------------
@@ -1786,7 +1802,7 @@ export function createScene(
 
   let raf = 0;
   let last = performance.now();
-  let time = 2; // clean starting state where DeepSeek is soaring near top-left & Gemini near top
+  let time = 12.2; // clean starting state with all live orbiters in open arcs clear of landmarks & captions
   let hoveredId: BodyId | null = null;
   let hoveredHelixId: string | null = null;
   let pinStation: number | null = null;
@@ -1936,6 +1952,9 @@ export function createScene(
       for (const entry of helixModelEls.values()) {
         entry.hasPos = false;
       }
+      for (const ep of helixEpochEls) {
+        setLayerStyle(ep.el, ep.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
+      }
     }
     wasHelix = isHelix;
 
@@ -1960,14 +1979,35 @@ export function createScene(
           : height - (narrow ? 148 : 182);
 
       // Update Frontier Core 3D-anchored label right under the golden solar orb
-      let peakIdx = frontierIndexAt(helixState.t);
-      if (activeModels.length) {
-        peakIdx = Math.max(peakIdx, ...activeModels.map((m) => m.release.index));
+      const isFullHelix = helixState.view === 'full';
+      const isCostCore = !isFullHelix && helixState.lens === 'cost';
+      let coreTitleText: string;
+      let coreScoreText: string;
+      if (isCostCore) {
+        let bestCpt = Infinity;
+        for (const m of activeModels) {
+          const c = costPerIndex(m.release);
+          if (c !== null && c < bestCpt) bestCpt = c;
+        }
+        if (Number.isFinite(bestCpt)) {
+          coreTitleText = 'BEST VALUE';
+          coreScoreText = `${formatCostPerPt(bestCpt)} / pt`;
+        } else {
+          coreTitleText = 'PRE-API';
+          coreScoreText = 'N/A';
+        }
+      } else {
+        let peakIdx = frontierIndexAt(helixState.t);
+        if (activeModels.length) {
+          peakIdx = Math.max(peakIdx, ...activeModels.map((m) => m.release.index));
+        }
+        coreTitleText = 'FRONTIER';
+        coreScoreText = `IDX ${peakIdx.toFixed(1)}`;
       }
-      const coreScoreText = `IDX ${peakIdx.toFixed(1)}`;
-      const coreTextKey = `${coreScoreText}|${narrow ? 'n' : 'w'}`;
+      const coreTextKey = `${coreTitleText}|${coreScoreText}|${narrow ? 'n' : 'w'}`;
       if (coreTextKey !== lastCoreScoreText) {
         lastCoreScoreText = coreTextKey;
+        helixCoreTitle.textContent = coreTitleText;
         helixCoreScore.textContent = coreScoreText;
         coreBaseW = helixCoreLabel.offsetWidth || (narrow ? 56 : 68);
         coreBaseH = helixCoreLabel.offsetHeight || (narrow ? 22 : 26);
@@ -1976,10 +2016,32 @@ export function createScene(
       const coreScale = narrow
         ? clampN(coreProj.scale * 0.94, 0.72, 1.05)
         : clampN(coreProj.scale, 0.75, 1.3);
-      const coreYOff = (narrow ? 16 + frontierFrac * 7 : 21 + frontierFrac * 9) * coreScale;
-      const coreY = coreProj.sy + coreYOff;
       const coreW = coreBaseW * coreScale;
       const coreH = coreBaseH * coreScale;
+      const coreYOff = (narrow ? 12 + frontierFrac * 4 : 21 + frontierFrac * 9) * coreScale;
+      const coreBelowY = coreProj.sy + coreYOff;
+      const coreAboveY = coreProj.sy - (narrow ? 18 + frontierFrac * 5 : 24 + frontierFrac * 8) * coreScale - coreH;
+
+      // In Present view, smoothly glide FRONTIER/BEST VALUE above the golden Sun if the inner orbiter swings underneath it
+      let innerUnderCore = false;
+      if (!isFullHelix && coreProj.onScreen) {
+        const padX = coreW * 0.5 + (narrow ? 26 : 32) * coreScale;
+        const padYTop = coreProj.sy - 6 * coreScale;
+        const padYBot = coreBelowY + coreH + (narrow ? 22 : 26) * coreScale;
+        for (const m of activeModels) {
+          if (m.radius > 44) continue;
+          const mp = project3D(m.pos, pose.homeDist);
+          if (mp.onScreen && Math.abs(mp.sx - coreProj.sx) < padX && mp.sy > padYTop && mp.sy < padYBot) {
+            innerUnderCore = true;
+            break;
+          }
+        }
+      }
+      const targetCoreBlend = innerUnderCore && coreAboveY >= topCutoffY ? 1 : 0;
+      coreAboveBlend = motion.reduced
+        ? targetCoreBlend
+        : coreAboveBlend + (targetCoreBlend - coreAboveBlend) * (1 - Math.exp(-dt * 10));
+      const coreY = coreBelowY + (coreAboveY - coreBelowY) * coreAboveBlend;
       const coreClear =
         coreProj.onScreen && coreY >= topCutoffY && coreY + coreH <= dockCutoffY;
       setLayerStyle(
@@ -1988,26 +2050,31 @@ export function createScene(
         coreClear ? '0.92' : '0',
       );
 
-      // Year anchor labels in Full Helix view only
-      const isFullHelix = helixState.view === 'full';
+      // Year anchor labels in Full Helix view only (smoothly clamped so 2012 never clips below dock)
+      const visibleYearBoxes: Array<{ cx: number; cy: number; halfW: number; halfH: number }> = [];
       for (const yr of helixYearEls) {
         if (!isFullHelix) {
           setLayerStyle(yr.el, yr.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
           continue;
         }
         const yp = project3D(yr.anchor.pos, pose.homeDist);
+        const yScale = clampN(yp.scale, 0.72, 1.2);
+        const clampedSy = clampN(yp.sy, topCutoffY + 8, dockCutoffY - 10);
         const yClear =
           yp.onScreen &&
-          yp.sy > topCutoffY &&
-          yp.sy < dockCutoffY &&
-          yp.sx > 24 &&
-          yp.sx < width - 24;
+          yp.sy > topCutoffY - 24 &&
+          yp.sy < dockCutoffY + 40 &&
+          yp.sx > 20 &&
+          yp.sx < width - 20;
         const unlocked = yr.anchor.t <= helixState.t + 0.02;
         setLayerStyle(
           yr.el,
-          `translate3d(${yp.sx.toFixed(1)}px, ${yp.sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${clampN(yp.scale, 0.72, 1.2).toFixed(3)})`,
+          `translate3d(${yp.sx.toFixed(1)}px, ${clampedSy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${yScale.toFixed(3)})`,
           yClear ? (unlocked ? '0.78' : '0.26') : '0',
         );
+        if (yClear) {
+          visibleYearBoxes.push({ cx: yp.sx, cy: clampedSy, halfW: 20 * yScale, halfH: 9 * yScale });
+        }
       }
 
       // Build candidate label boxes and run iterative 2D AABB collision resolution
@@ -2030,6 +2097,128 @@ export function createScene(
             halfH: sunHalf,
           }
         : null;
+
+      // 6 pinned epoch callout labels in Full Helix view with pairwise overlap nudging
+      if (!isFullHelix) {
+        for (const ep of helixEpochEls) {
+          setLayerStyle(ep.el, ep.el.dataset._tf ?? 'translate3d(-999px,-999px,0)', '0');
+        }
+      } else {
+        const epPadX = narrow ? 10 : 18;
+        const epMinX = epPadX;
+        const epMaxX = width - epPadX;
+        const epMinY = topCutoffY + 8;
+        const epMaxY = dockCutoffY - 8;
+        const epItems: Array<{
+          ep: (typeof helixEpochEls)[number];
+          cx: number;
+          cy: number;
+          w: number;
+          h: number;
+          s: number;
+          show: boolean;
+        }> = [];
+        for (const ep of helixEpochEls) {
+          const unlocked = ep.anchor.t <= helixState.t + 0.02;
+          const proj = project3D(ep.anchor.pos, pose.homeDist);
+          if (ep.baseW === 0 || ep.baseH === 0) {
+            ep.baseW = ep.el.offsetWidth || Math.max(58, ep.anchor.label.length * 6.5 + 8);
+            ep.baseH = ep.el.offsetHeight || 16;
+          }
+          const s = narrow
+            ? clampN(proj.scale * 0.9, 0.72, 1.05)
+            : clampN(proj.scale, 0.76, 1.18);
+          const w = ep.baseW * s;
+          const h = ep.baseH * s;
+          const show =
+            unlocked &&
+            proj.onScreen &&
+            proj.sx > -20 &&
+            proj.sx < width + 20 &&
+            proj.sy > topCutoffY - 24 &&
+            proj.sy < dockCutoffY + 24;
+          epItems.push({
+            ep,
+            cx: clampN(proj.sx, epMinX + w / 2, epMaxX - w / 2),
+            cy: clampN(proj.sy, epMinY + h / 2, epMaxY - h / 2),
+            w,
+            h,
+            s,
+            show,
+          });
+        }
+        const visEp = epItems.filter((it) => it.show);
+        const clampEp = (it: (typeof visEp)[number]) => {
+          it.cx = clampN(it.cx, epMinX + it.w / 2, epMaxX - it.w / 2);
+          it.cy = clampN(it.cy, epMinY + it.h / 2, epMaxY - it.h / 2);
+        };
+        const fixedEpObs: Array<{ cx: number; cy: number; halfW: number; halfH: number }> = [
+          ...visibleYearBoxes,
+        ];
+        if (sunBox) fixedEpObs.push(sunBox);
+        if (coreBox) {
+          fixedEpObs.push({
+            cx: coreBox.cx,
+            cy: coreBox.cy,
+            halfW: (coreBox.r - coreBox.l) / 2,
+            halfH: (coreBox.b - coreBox.t) / 2,
+          });
+        }
+        for (let iter = 0; iter < 10; iter++) {
+          let moved = false;
+          for (const obs of fixedEpObs) {
+            for (const it of visEp) {
+              const dx = it.cx - obs.cx;
+              const dy = it.cy - obs.cy;
+              const minDx = it.w / 2 + obs.halfW + 6;
+              const minDy = it.h / 2 + obs.halfH + 4;
+              const ox = minDx - Math.abs(dx);
+              const oy = minDy - Math.abs(dy);
+              if (ox <= 0 || oy <= 0) continue;
+              moved = true;
+              if (oy <= ox * 1.3) {
+                it.cy += (dy >= 0 ? 1 : -1) * (oy + 0.5);
+              } else {
+                it.cx += (dx >= 0 ? 1 : -1) * (ox + 0.5);
+              }
+              clampEp(it);
+            }
+          }
+          for (let i = 0; i < visEp.length; i++) {
+            const a = visEp[i];
+            for (let j = i + 1; j < visEp.length; j++) {
+              const b = visEp[j];
+              const dx = b.cx - a.cx;
+              const dy = b.cy - a.cy;
+              const minDx = (a.w + b.w) / 2 + 8;
+              const minDy = (a.h + b.h) / 2 + 5;
+              const ox = minDx - Math.abs(dx);
+              const oy = minDy - Math.abs(dy);
+              if (ox <= 0 || oy <= 0) continue;
+              moved = true;
+              if (oy <= ox * 1.4) {
+                const dir = dy >= 0 ? 1 : -1;
+                a.cy -= dir * (oy * 0.5 + 0.5);
+                b.cy += dir * (oy * 0.5 + 0.5);
+              } else {
+                const dir = dx >= 0 ? 1 : -1;
+                a.cx -= dir * (ox * 0.5 + 0.5);
+                b.cx += dir * (ox * 0.5 + 0.5);
+              }
+              clampEp(a);
+              clampEp(b);
+            }
+          }
+          if (!moved) break;
+        }
+        for (const it of epItems) {
+          setLayerStyle(
+            it.ep.el,
+            `translate3d(${it.cx.toFixed(1)}px, ${it.cy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${it.s.toFixed(3)})`,
+            it.show ? '0.9' : '0',
+          );
+        }
+      }
 
       // Stable priority: selected model first, then fixed lab order (never flips on depth crossings)
       const projectedModels = activeModels.map((m) => ({
@@ -2067,8 +2256,11 @@ export function createScene(
         h: number;
         cx: number;
         cy: number;
+        prevCx: number;
+        prevCy: number;
         anchorX: number;
         anchorY: number;
+        belowFits: boolean;
         onScreen: boolean;
       }
 
@@ -2112,15 +2304,21 @@ export function createScene(
         const clampCx = (x: number) => clampN(x, minBoundX + w / 2, maxBoundX - w / 2);
         const clampCy = (y: number) => clampN(y, topCutoffY + h / 2, dockCutoffY - h / 2);
         const homeCx = clampCx(proj.sx);
-        const homeCy = clampCy(proj.sy + yOff + h / 2);
+        const belowFits = proj.sy + yOff + h <= dockCutoffY - 4;
+        const rawHomeCy = belowFits
+          ? proj.sy + yOff + h / 2
+          : proj.sy - (narrow ? 22 : 26) * s - h / 2;
+        const homeCy = clampCy(rawHomeCy);
 
         const onScreen = proj.onScreen && proj.sx > -40 && proj.sx < width + 40;
         let startCx = homeCx;
         let startCy = homeCy;
+        let prevCx = homeCx;
+        let prevCy = homeCy;
         if (onScreen && entry.hasPos && !motion.reduced) {
           // Warm-start from last frame's smoothed anchor-relative offset and gently pull toward home
-          const prevCx = proj.sx + entry.offX;
-          const prevCy = proj.sy + entry.offY;
+          prevCx = clampCx(proj.sx + entry.offX);
+          prevCy = clampCy(proj.sy + entry.offY);
           startCx = clampCx(prevCx + (homeCx - prevCx) * returnPull);
           startCy = clampCy(prevCy + (homeCy - prevCy) * returnPull);
         }
@@ -2133,8 +2331,11 @@ export function createScene(
           h,
           cx: startCx,
           cy: startCy,
+          prevCx,
+          prevCy,
           anchorX: proj.sx,
           anchorY: proj.sy,
+          belowFits,
           onScreen,
         });
       }
@@ -2171,7 +2372,7 @@ export function createScene(
         return [u * minDx * scale, v * minDy * scale];
       };
 
-      const maxIter = narrow ? 16 : 10;
+      const maxIter = narrow ? 18 : 12;
       for (let iter = 0; iter < maxIter; iter++) {
         let moved = false;
 
@@ -2207,6 +2408,31 @@ export function createScene(
           }
         }
 
+        // 1b) Keep every label clear of ALL other active model sprites (and its own emblem)
+        for (let i = 0; i < visibleItems.length; i++) {
+          const it = visibleItems[i];
+          for (let j = 0; j < visibleItems.length; j++) {
+            const obs = visibleItems[j];
+            const isOwn = i === j;
+            const spriteHalf = isOwn
+              ? (narrow ? 9 : 12) * obs.s
+              : (narrow ? 11 : 14) * obs.s;
+            const padX = isOwn ? 2 : gapX;
+            const padY = isOwn ? 2 : gapY;
+            const minDx = it.w / 2 + spriteHalf + padX;
+            const minDy = it.h / 2 + spriteHalf + padY;
+            const dirY = it.prevCy >= obs.anchorY ? 1 : -1;
+            const push = pushVector(it.cx - obs.anchorX, it.cy - obs.anchorY, minDx, minDy, dirY);
+            if (push) {
+              moved = true;
+              const damp = isOwn ? 0.65 : 0.45;
+              it.cx += push[0] * damp;
+              it.cy += push[1] * damp;
+              clampItem(it);
+            }
+          }
+        }
+
         // 2) Separate every overlapping pair of model labels smoothly
         for (let i = 0; i < visibleItems.length; i++) {
           const a = visibleItems[i];
@@ -2231,6 +2457,78 @@ export function createScene(
         }
 
         if (!moved) break;
+      }
+
+      // Smoothly rate-limit per-frame label offset displacement so orbiting planets never cause 1-frame teleport jumps
+      if (!motion.reduced) {
+        const maxStep = narrow ? 10 : 16;
+        for (const it of visibleItems) {
+          if (!it.entry.hasPos) continue;
+          const dx = it.cx - it.prevCx;
+          const dy = it.cy - it.prevCy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxStep) {
+            const k = maxStep / dist;
+            it.cx = it.prevCx + dx * k;
+            it.cy = it.prevCy + dy * k;
+            clampItem(it);
+          }
+        }
+        // Final lightweight own-sprite, coreBox & label-vs-label separation pass so overlapFrames stays 0 and no label sits on its own emblem
+        for (let pass = 0; pass < 4; pass++) {
+          let guardMoved = false;
+          for (const it of visibleItems) {
+            const ownHalf = (narrow ? 11 : 15) * it.s;
+            const minDx = it.w / 2 + ownHalf + 2;
+            const minDy = it.h / 2 + ownHalf + 3;
+            const dirY = it.belowFits ? 1 : -1;
+            const push = pushVector(it.cx - it.anchorX, it.cy - it.anchorY, minDx, minDy, dirY);
+            if (push) {
+              guardMoved = true;
+              it.cx += push[0];
+              it.cy += push[1];
+              clampItem(it);
+            }
+          }
+          if (coreBox) {
+            const coreHalfW = (coreBox.r - coreBox.l) / 2;
+            const coreHalfH = (coreBox.b - coreBox.t) / 2;
+            for (const it of visibleItems) {
+              const minDx = it.w / 2 + coreHalfW + gapX;
+              const minDy = it.h / 2 + coreHalfH + gapY;
+              const dirY = it.prevCy >= coreBox.cy ? 1 : -1;
+              const push = pushVector(it.cx - coreBox.cx, it.cy - coreBox.cy, minDx, minDy, dirY);
+              if (push) {
+                guardMoved = true;
+                it.cx += push[0];
+                it.cy += push[1];
+                clampItem(it);
+              }
+            }
+          }
+          for (let i = 0; i < visibleItems.length; i++) {
+            const a = visibleItems[i];
+            for (let j = i + 1; j < visibleItems.length; j++) {
+              const b = visibleItems[j];
+              const minDx = (a.w + b.w) / 2 + gapX;
+              const minDy = (a.h + b.h) / 2 + gapY;
+              const dirY = b.anchorY === a.anchorY ? 1 : b.anchorY > a.anchorY ? 1 : -1;
+              const push = pushVector(b.cx - a.cx, b.cy - a.cy, minDx, minDy, dirY);
+              if (push) {
+                guardMoved = true;
+                const weightA = a.m.isSelected && !b.m.isSelected ? 0.25 : 0.5;
+                const weightB = 1 - weightA;
+                a.cx -= push[0] * weightA;
+                a.cy -= push[1] * weightA;
+                b.cx += push[0] * weightB;
+                b.cy += push[1] * weightB;
+                clampItem(a);
+                clampItem(b);
+              }
+            }
+          }
+          if (!guardMoved) break;
+        }
       }
 
       for (const it of resolved) {
@@ -2877,6 +3175,7 @@ export function createScene(
     helixState: () => ({ ...helixState }),
     setHelixState: (patch: Partial<HelixState>) => {
       Object.assign(helixState, patch);
+      hooks.onHelixStateChange?.({ ...helixState });
     },
     helixActiveModels: () => helixLayer.activeModels(helixState),
     qwenTagRects: () =>

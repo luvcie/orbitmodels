@@ -437,7 +437,7 @@ export function qwenPosition(which: number, time: number): Vec3 {
 
 /** Label anchor for "Qwen Asteroid Belt" right below-right of the diagonal stream. */
 export function beltPosition(_time: number): Vec3 {
-  return { x: 82, y: 0.8, z: 50 };
+  return { x: 86, y: 0.8, z: 56 };
 }
 
 /** Center of the belt spine for hover picking. */

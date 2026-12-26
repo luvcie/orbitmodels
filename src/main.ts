@@ -41,7 +41,7 @@ const sound = createSound();
 function helixHomePose(): CameraTarget {
   const narrow = window.innerWidth <= 900;
   return narrow
-    ? { yaw: 0.08, elev: 1.12, depth: 0.10, panX: 0, panY: 3 }
+    ? { yaw: 0.08, elev: 1.12, depth: 0.04, panX: 0, panY: 2 }
     : { yaw: 0.08, elev: 1.05, depth: 0.05, panX: 34, panY: -22 };
 }
 
@@ -75,7 +75,7 @@ function placeTip(x: number, y: number) {
 
 function setHelixCoreTip(on: boolean) {
   if (!on) {
-    if (tipFor === 'helix-core') {
+    if (tipFor === 'helix-core' || tipFor === 'helix-core-cost') {
       tipFor = null;
       app.classList.remove('is-hovering');
       tip.classList.remove('is-visible');
@@ -83,11 +83,15 @@ function setHelixCoreTip(on: boolean) {
     return;
   }
   app.classList.add('is-hovering');
-  if (tipFor !== 'helix-core') {
-    tipFor = 'helix-core';
+  const cur = scene.helixState();
+  const isCost = cur.view !== 'full' && cur.lens === 'cost';
+  const key = isCost ? 'helix-core-cost' : 'helix-core';
+  if (tipFor !== key) {
+    tipFor = key;
     tip.style.setProperty('--tip-accent', '#f2b35f');
-    tip.innerHTML =
-      '<strong>Frontier Core</strong>Highest Intelligence Index achieved at this moment, climbing toward AGI &amp; ASI.';
+    tip.innerHTML = isCost
+      ? '<strong>Best Value Core</strong>Lowest cost per Intelligence Index point ($/pt) among active priced models.'
+      : '<strong>Frontier Core</strong>Highest Intelligence Index achieved at this moment, climbing toward AGI &amp; ASI.';
   }
   placeTip(motion.pointerX, motion.pointerY);
   tip.classList.add('is-visible');
@@ -160,6 +164,18 @@ function latestReleaseAt(t: number, soloLab: LabId | null): TimedRelease {
 }
 
 // ------------------------------------------------------------ scene
+let helixUiReady = false;
+let syncingHelixUi = false;
+function syncHelixUi() {
+  if (!helixUiReady || syncingHelixUi) return;
+  syncingHelixUi = true;
+  try {
+    helixUi.sync(scene.helixState());
+  } finally {
+    syncingHelixUi = false;
+  }
+}
+
 const scene = createScene(canvas, motion, {
   onBeforeFrame(now, simTime) {
     const dt = Math.min(0.1, Math.max(0, (now - lastFrameNow) / 1000));
@@ -281,8 +297,11 @@ const scene = createScene(canvas, motion, {
     sound.chime(Math.max(0, idx));
     scene.setHelixState({ selectedId: leader.id, soloLab: null });
     helixUi.setCardOpen(true);
-    helixUi.sync(scene.helixState());
+    syncHelixUi();
     scheduleHashSync(true);
+  },
+  onHelixStateChange() {
+    syncHelixUi();
   },
 });
 
@@ -356,15 +375,20 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   },
   onChangeLens(lens: HelixLens) {
     scene.setHelixState({ lens });
-    helixUi.sync(scene.helixState());
+    syncHelixUi();
     scheduleHashSync(true);
   },
   onChangeView(view: HelixView) {
     scene.setHelixState({ view });
+    if (view === 'full') {
+      helixUi.setCardOpen(false);
+    } else if (window.innerWidth > 900 && scene.helixState().selectedId !== null) {
+      helixUi.setCardOpen(true);
+    }
     const target = helixPoseFor(view);
     orbit.setHomePose(target);
     orbit.flyTo(target, 680, motion.reduced);
-    helixUi.sync(scene.helixState());
+    syncHelixUi();
     scheduleHashSync(true);
   },
   onTogglePlay(on) {
@@ -376,10 +400,11 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
       motion.paused = false;
       syncPauseUi();
     }
-    helixUi.sync(scene.helixState());
+    syncHelixUi();
     if (!on) scheduleHashSync(true);
   },
 });
+helixUiReady = true;
 
 // ------------------------------------------------------------ URL hash deep-linking
 const DEFAULT_HELIX_ID = TIMED_RELEASES[TIMED_RELEASES.length - 1].id;
@@ -492,11 +517,11 @@ function setMode(next: 'cycle' | 'helix', instant = motion.reduced, forceCardOpe
   if (isHelix) {
     setHoverState(null);
     if (forceCardOpen) helixUi.setCardOpen(true);
-    else if (window.innerWidth <= 900) helixUi.setCardOpen(false);
+    else if (window.innerWidth <= 900 || scene.helixState().view === 'full') helixUi.setCardOpen(false);
     const home = helixPoseFor(scene.helixState().view);
     orbit.setHomePose(home);
     orbit.flyTo(home, 680, instant);
-    helixUi.sync(scene.helixState());
+    syncHelixUi();
     scheduleHashSync(true);
     requestAnimationFrame(() => helixUi.redraw());
   } else {
@@ -535,7 +560,8 @@ function applyHashFromLocation(instant: boolean) {
       orbit.setHomePose(target);
       orbit.flyTo(target, 680, instant);
       if (parsed.explicitModel) helixUi.setCardOpen(true);
-      helixUi.sync(scene.helixState());
+      else if (parsed.view === 'full') helixUi.setCardOpen(false);
+      syncHelixUi();
     }
   } else if (motion.mode === 'helix' && (hash === '' || hash === '#' || hash.startsWith('#pin='))) {
     setMode('cycle', instant);
@@ -641,11 +667,15 @@ if (shareBtn) {
   });
 }
 
-// ------------------------------------------------------------ Methodology & Shortcuts popover
+// ------------------------------------------------------------ Notes & Shortcuts popover
 let infoOpen = false;
 function setInfoOpen(open: boolean) {
   if (!infoPopover || !infoBtn) return;
+  if (open && motion.mode === 'helix') {
+    helixUi.setCardOpen(false);
+  }
   infoOpen = open;
+  app.classList.toggle('is-info-open', open);
   infoPopover.hidden = !open;
   infoBtn.setAttribute('aria-expanded', String(open));
   infoBtn.classList.toggle('is-active', open);
@@ -654,18 +684,17 @@ function setInfoOpen(open: boolean) {
 if (infoPopover) {
   infoPopover.innerHTML = `
     <div class="info-head">
-      <h2 class="info-title">Methodology &amp; Shortcuts</h2>
-      <button type="button" id="info-close" class="info-close" aria-label="Close methodology panel">&times;</button>
+      <h2 class="info-title">Notes &amp; Shortcuts</h2>
+      <button type="button" id="info-close" class="info-close" aria-label="Close notes and shortcuts">&times;</button>
     </div>
     <section class="info-section">
-      <h3>Methodology</h3>
       <p><strong>AA v5.1</strong> uses primary Artificial Analysis Intelligence Index v5.1 scores (late 2026); <strong>Normalized est.</strong> cross-walks 2012-early 2026 milestones onto the same scale.</p>
-      <p><code>Blended $/1M</code> = (3 x input + output) / 4. <code>$/pt</code> = Blended / Index (<code>vs GPT-4</code> baseline at <code>$2.68/pt</code>).</p>
+      <p><code>Blended $/1M</code> = (3 &times; input + output) &divide; 4. <code>$/pt</code> = Blended &divide; Index (<code>vs GPT-4</code> baseline at <code>$2.68/pt</code>).</p>
       <p>The time axis compresses 2012-Mar 2023 (28%) to preserve 2023-2026 release detail (72%).</p>
     </section>
     <section class="info-section">
       <h3>Sources</h3>
-      <p>Artificial Analysis, Epoch AI, arXiv / NeurIPS / Nature papers, Hugging Face, and official lab announcements. Every Research Card links directly to permanent source URLs.</p>
+      <p>Artificial Analysis, Epoch AI, arXiv / NeurIPS / Nature papers, Hugging Face, and official lab announcements. Select any model to inspect specs and permanent primary source links.</p>
     </section>
     <section class="info-section">
       <h3>Shortcuts</h3>

@@ -310,11 +310,17 @@ await hPage.waitForTimeout(450);
 // 1) Switch to Helix mode via top-right Cycle | Helix control (Dec 2026 present view)
 await hPage.click('#mode-helix');
 await hPage.waitForFunction(
-  () => window.__orbit.mode === 'helix' && Math.abs(window.__orbit.motion.elevation - 1.05) < 0.04,
+  () =>
+    window.__orbit.mode === 'helix' &&
+    Math.abs(window.__orbit.motion.elevation - 1.05) < 0.04 &&
+    parseFloat(getComputedStyle(document.getElementById('helix-ui')).opacity) > 0.98,
   null,
-  { timeout: 4000 },
+  { timeout: 6000 },
 );
-await hPage.waitForTimeout(450);
+await hPage.evaluate(
+  () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+);
+await hPage.waitForTimeout(200);
 const h1 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
   const byModel = Object.fromEntries(active.map((m) => [m.release.model, m.release.index]));
@@ -435,7 +441,10 @@ await hPage.evaluate(() => {
   window.__orbit.scene.setHelixState({ t: 0.1275, selectedId: 'transformer', soloLab: null });
   window.__orbit.syncHelix();
 });
-await hPage.waitForTimeout(350);
+await hPage.evaluate(
+  () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+);
+await hPage.waitForTimeout(200);
 const h2017 = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
   const cardText = document.getElementById('helix-card')?.textContent ?? '';
@@ -465,7 +474,10 @@ await hPage.evaluate(() => {
   window.__orbit.scene.setHelixState({ t: 0.0021, selectedId: 'alexnet', soloLab: null });
   window.__orbit.syncHelix();
 });
-await hPage.waitForTimeout(250);
+await hPage.evaluate(
+  () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+);
+await hPage.waitForTimeout(180);
 const h2012 = await hPage.evaluate(() => ({
   date: document.getElementById('helix-date')?.textContent?.trim() ?? '',
   activeCount: window.__orbit.scene.helixActiveModels().length,
@@ -1097,27 +1109,31 @@ check(
   `frames=${stability.frames} maxJump=${fmt(stability.maxJump, 1)}px (${stability.maxJumpLab}) overlapFrames=${stability.overlapFrames}`,
 );
 
-// Tap Details reopen button -> card opens cleanly inside viewport -> screenshot -> close -> collapses
+// Tap Details reopen button -> Specimen sheet opens cleanly at bottom of 360x780 viewport while dock tucks away
 await s22Page.tap('#helix-card-reopen');
-await s22Page.waitForTimeout(300);
+await s22Page.waitForTimeout(420);
 const cardOpenState = await s22Page.evaluate(() => {
   const card = document.getElementById('helix-card');
   const b = card?.getBoundingClientRect();
   const dockTop = document.getElementById('helix-dock')?.getBoundingClientRect().top ?? 780;
+  const uiOpen = document.getElementById('helix-ui')?.classList.contains('is-card-open') ?? false;
   return {
     collapsed: card?.classList.contains('is-collapsed') ?? true,
+    uiOpen,
     rect: b ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom, h: b.height } : null,
     dockTop,
   };
 });
 check(
-  'tapping Details opens Research Card cleanly inside 360x780 viewport above dock',
+  'tapping Details opens Specimen sheet cleanly inside 360x780 viewport while dock tucks away',
   !cardOpenState.collapsed &&
+    cardOpenState.uiOpen &&
     cardOpenState.rect &&
     cardOpenState.rect.left >= 0 &&
     cardOpenState.rect.right <= 360 &&
     cardOpenState.rect.top >= 0 &&
-    cardOpenState.rect.bottom <= cardOpenState.dockTop + 2,
+    cardOpenState.rect.bottom <= 781 &&
+    cardOpenState.dockTop >= 770,
   JSON.stringify(cardOpenState),
 );
 await s22Page.screenshot({ path: `${SHOTS}/17-mobile-helix-card.png` });

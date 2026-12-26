@@ -72,10 +72,18 @@ export interface HelixYearAnchor {
   pos: Vec3;
 }
 
+export interface HelixEpochAnchor {
+  id: string;
+  label: string;
+  t: number;
+  pos: Vec3;
+}
+
 export interface HelixLayer {
   group: THREE.Group;
   corePosition(state: HelixState): Vec3;
   yearAnchors(): ReadonlyArray<HelixYearAnchor>;
+  epochAnchors(): ReadonlyArray<HelixEpochAnchor>;
   update(
     state: HelixState,
     simTime: number,
@@ -100,9 +108,9 @@ const SUN_X = DEEPSEEK_CX;
 const SUN_Y = 1.2;
 const SUN_Z = DEEPSEEK_CZ;
 
-const INNER_R = 26;
+const INNER_R = 29;
 const MAX_R = 102;
-const GUIDE_RADII = [26, 51, 76, 102] as const;
+const GUIDE_RADII = [29, 53, 77, 102] as const;
 const ORBIT_SEGS = 72;
 
 const WAKE_PTS = 48;
@@ -126,11 +134,11 @@ const LAB_ORBITS: Record<LabId, OrbitalElements> = {
   meta:      { ecc: 0, inc: -0.04,  node: 1.85, peri: 2.55, phase0: 4.36 },
   kimi:      { ecc: 0, inc: -0.055, node: 0.90, peri: 0.80, phase0: 5.20 },
   minimax:   { ecc: 0, inc:  0.05,  node: 3.25, peri: 1.65, phase0: 0.35 },
-  deepseek:  { ecc: 0, inc:  0.07,  node: 3.80, peri: 2.40, phase0: 1.25 },
+  deepseek:  { ecc: 0, inc:  0.07,  node: 3.80, peri: 2.40, phase0: 1.85 },
   qwen:      { ecc: 0, inc: -0.045, node: 4.90, peri: 4.20, phase0: 3.30 },
   glm:       { ecc: 0, inc:  0.06,  node: 5.50, peri: 5.00, phase0: 0.15 },
-  mistral:   { ecc: 0, inc: -0.075, node: 2.10, peri: 1.30, phase0: 4.75 },
-  xai:       { ecc: 0, inc:  0.095, node: 4.20, peri: 3.70, phase0: 1.45 },
+  mistral:   { ecc: 0, inc: -0.075, node: 2.10, peri: 1.30, phase0: 0.35 },
+  xai:       { ecc: 0, inc:  0.095, node: 4.20, peri: 3.70, phase0: 0.65 },
 };
 
 function keplerPoint(
@@ -588,11 +596,30 @@ export function createHelixLayer(
     return { x, y, z: DEEPSEEK_CZ };
   };
 
+  // Gentle late-helix radial & phase fan (u > 0.72) so the 11 wavefront emblems at 2026
+  // separate cleanly around the Frontier Core without overlapping each other or the spine.
+  const FULL_WAVEFRONT_SPREAD: Record<LabId, { dr: number; dp: number }> = {
+    deepseek:  { dr: 8,  dp: -0.05 },
+    kimi:      { dr: 11, dp: 0.68 },
+    google:    { dr: 2,  dp: -0.02 },
+    openai:    { dr: 8,  dp: 0.25 },
+    glm:       { dr: 8,  dp: -0.52 },
+    anthropic: { dr: 10, dp: 0.88 },
+    qwen:      { dr: 6,  dp: 0.18 },
+    meta:      { dr: 8,  dp: -0.65 },
+    mistral:   { dr: 8,  dp: -0.42 },
+    minimax:   { dr: 8,  dp: -0.15 },
+    xai:       { dr: 10, dp: -0.35 },
+  };
+
   const fullLabPosAt = (labId: LabId, u: number): Vec3 => {
     const lab = LABS[labId];
     const c = fullCoreAt(u);
-    const r = lab.helixRadius;
-    const angle = lab.helixPhase + u * TAU * lab.helixTurns;
+    const fanRaw = u <= 0.72 ? 0 : Math.min(1, (u - 0.72) / 0.28);
+    const fan = fanRaw * fanRaw * (3 - 2 * fanRaw);
+    const sp = FULL_WAVEFRONT_SPREAD[labId];
+    const r = lab.helixRadius + sp.dr * fan;
+    const angle = lab.helixPhase + u * TAU * lab.helixTurns + sp.dp * fan;
     return {
       x: c.x,
       y: c.y + Math.sin(angle) * r,
@@ -739,8 +766,31 @@ export function createHelixLayer(
 
   const yearAnchorsCache: HelixYearAnchor[] = fullRingTicks.map((yr) => {
     const c = fullCoreAt(yr.t);
-    return { label: yr.label, t: yr.t, pos: { x: c.x, y: c.y - 64, z: c.z } };
+    const yDrop = yr.label === '2012' ? 54 : yr.label === '2017' ? 58 : 62;
+    return { label: yr.label, t: yr.t, pos: { x: c.x, y: c.y - yDrop, z: c.z } };
   });
+
+  const EPOCH_SPECS: ReadonlyArray<{ id: string; label: string; dy: number; dx?: number }> = [
+    { id: 'alexnet', label: "AlexNet '12", dy: 12 },
+    { id: 'transformer', label: "Transformer '17", dy: 13 },
+    { id: 'gpt-3', label: "GPT-3 '20", dy: -13 },
+    { id: 'gpt-4', label: "GPT-4 '23", dy: 15 },
+    { id: 'deepseek-r1', label: "DeepSeek-R1 '25", dy: 15 },
+    { id: 'claude-opus-5-6', label: "Frontier '26", dy: 12 },
+  ];
+
+  const epochAnchorsCache: HelixEpochAnchor[] = [];
+  for (const spec of EPOCH_SPECS) {
+    const rel = TIMED_RELEASES.find((r) => r.id === spec.id);
+    if (!rel) continue;
+    const p = fullMilestonePos(rel);
+    epochAnchorsCache.push({
+      id: spec.id,
+      label: spec.label,
+      t: rel.t,
+      pos: { x: p.x + (spec.dx ?? 0), y: p.y + spec.dy, z: p.z },
+    });
+  }
 
   const tmpProj = new THREE.Vector3();
   const tmpPt: Vec3 = { x: 0, y: 0, z: 0 };
@@ -769,7 +819,7 @@ export function createHelixLayer(
       for (const r of active) {
         if (!isCommercialLab(r.lab)) continue;
         const gap = Math.max(0, topIdx - r.index);
-        const targetR = Math.min(MAX_R, INNER_R + gap * 2.95);
+        const targetR = Math.min(MAX_R, INNER_R + gap * 2.45);
         map.set(r.lab, { release: r, targetR });
       }
     } else {
@@ -803,6 +853,7 @@ export function createHelixLayer(
     corePosition: (state) =>
       state.view === 'full' ? fullCoreAt(state.t) : { x: SUN_X, y: SUN_Y, z: SUN_Z },
     yearAnchors: () => yearAnchorsCache,
+    epochAnchors: () => epochAnchorsCache,
     activeModels: () => lastActiveCache,
     update(state, simTime, dt, simDt, visible, camera) {
       group.visible = visible;
@@ -991,7 +1042,7 @@ export function createHelixLayer(
 
         const metricText =
           state.lens === 'intelligence'
-            ? `IDX ${info.release.index}`
+            ? `${info.release.index}`
             : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
 
         nextActive.push({
