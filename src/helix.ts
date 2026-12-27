@@ -20,11 +20,13 @@ import {
   activeReleasesAt,
   costPerIndex,
   formatCostPerPt,
+  formatTaskCost,
   isCommercialLab,
   labFirstReleaseT,
   orgMeta,
   releasesForLens,
   smoothFrontierAt,
+  taskCostPerIndex,
   type LabId,
   type TimedRelease,
 } from './data/releases';
@@ -44,6 +46,7 @@ export type BrandIconKind =
   | 'minimax';
 
 export type HelixLens = 'intelligence' | 'cost';
+export type HelixCostBasis = 'token' | 'task';
 export type HelixView = 'present' | 'full';
 
 export interface HelixState {
@@ -52,6 +55,7 @@ export interface HelixState {
   selectedId: string | null;
   soloLab: LabId | null;
   lens: HelixLens;
+  costBasis: HelixCostBasis;
   view: HelixView;
 }
 
@@ -815,7 +819,7 @@ export function createHelixLayer(
   function computePresentTargets(
     state: HelixState,
   ): Map<string, { lab: LabId; release: TimedRelease; targetR: number }> {
-    const key = `${state.t.toFixed(4)}|${state.lens}`;
+    const key = `${state.t.toFixed(4)}|${state.lens}|${state.costBasis}`;
     if (key === cachedTargetsKey) return cachedTargets;
     const active = activeReleasesAt(state.t, state.lens);
     const map = new Map<string, { lab: LabId; release: TimedRelease; targetR: number }>();
@@ -836,6 +840,25 @@ export function createHelixLayer(
         if (!isCommercialLab(r.lab)) continue;
         const gap = Math.max(0, topIdx - r.index);
         const targetR = Math.min(MAX_R, INNER_R + gap * 2.45);
+        map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
+      }
+    } else if (state.costBasis === 'task') {
+      const benchmarked = active.filter((r) => taskCostPerIndex(r) !== null);
+      if (!benchmarked.length) {
+        cachedTargetsKey = key;
+        cachedTargets = map;
+        return map;
+      }
+      let minC = Infinity;
+      for (const r of benchmarked) {
+        const c = taskCostPerIndex(r)!;
+        if (c < minC) minC = c;
+      }
+      const floor = Math.max(0.001, minC);
+      for (const r of benchmarked) {
+        if (!isCommercialLab(r.lab)) continue;
+        const logRatio = Math.max(0, Math.log10(taskCostPerIndex(r)! / floor));
+        const targetR = Math.min(MAX_R, INNER_R + logRatio * 48);
         map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
       }
     } else {
@@ -1072,7 +1095,9 @@ export function createHelixLayer(
         const metricText =
           state.lens === 'intelligence'
             ? `${info.release.index}`
-            : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
+            : state.costBasis === 'task'
+              ? `${formatTaskCost(info.release.costPerTaskUsd)} / task`
+              : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
 
         nextActive.push({
           slotKey,

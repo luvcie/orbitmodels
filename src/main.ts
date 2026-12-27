@@ -14,14 +14,16 @@ import {
   costPerIndex,
   formatCostPerPt,
   formatIsoDate,
+  formatTaskCost,
   labActiveReleaseAt,
   labFirstRelease,
   orgMeta,
   releasesForLens,
+  taskCostPerIndex,
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixLens, HelixView } from './helix';
+import type { HelixCostBasis, HelixLens, HelixView } from './helix';
 import { createHelixUi } from './helixUi';
 
 const app = document.getElementById('app')!;
@@ -109,13 +111,19 @@ function setHelixHoverTip(release: TimedRelease | null) {
   }
   const cur = scene.helixState();
   const inCost = cur.view !== 'full' && cur.lens === 'cost';
+  const inTask = inCost && cur.costBasis === 'task';
   const cpt = inCost ? costPerIndex(release) : null;
-  const key = `helix:${release.id}:${inCost ? 'cost' : 'idx'}`;
+  const key = `helix:${release.id}:${inTask ? 'task' : inCost ? 'cost' : 'idx'}`;
   app.classList.add('is-hovering');
   if (tipFor !== key) {
     tipFor = key;
     tip.style.setProperty('--tip-accent', orgMeta(release.lab).color);
-    const costPart = cpt !== null ? ` · ${formatCostPerPt(cpt)}/pt` : '';
+    const costPart =
+      inTask && release.costPerTaskUsd !== null && release.costPerTaskUsd !== undefined
+        ? ` · ${formatTaskCost(release.costPerTaskUsd)}/task`
+        : cpt !== null
+          ? ` · ${formatCostPerPt(cpt)}/pt`
+          : '';
     tip.innerHTML = `<strong>${release.model}</strong>${formatIsoDate(release.date)} · IDX ${release.index}${costPart}`;
   }
   placeTip(motion.pointerX, motion.pointerY);
@@ -284,7 +292,7 @@ const scene = createScene(canvas, motion, {
     if (effLens === 'cost') {
       let bestCost = Infinity;
       for (const r of active) {
-        const c = costPerIndex(r);
+        const c = cur.costBasis === 'task' ? taskCostPerIndex(r) : costPerIndex(r);
         if (c !== null && c < bestCost) {
           bestCost = c;
           leader = r;
@@ -404,6 +412,11 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
     syncHelixUi();
     scheduleHashSync(true);
   },
+  onChangeCostBasis(costBasis: HelixCostBasis) {
+    scene.setHelixState({ costBasis });
+    syncHelixUi();
+    scheduleHashSync(true);
+  },
   onChangeView(view: HelixView) {
     const cur = scene.helixState();
     let nextSelectedId = cur.selectedId;
@@ -448,6 +461,7 @@ let hashSyncTimer = 0;
 interface ParsedHelixHash {
   view: HelixView;
   lens: HelixLens;
+  costBasis: HelixCostBasis;
   selectedId: string | null;
   soloLab: LabId | null;
   t: number;
@@ -465,8 +479,9 @@ function parseHelixHash(rawHash: string): ParsedHelixHash | null {
   const matchedModel = modelParam
     ? TIMED_RELEASES.find((r) => r.id === modelParam) ?? null
     : null;
+  const costBasis: HelixCostBasis = params.get('basis') === 'task' ? 'task' : 'token';
   const lens: HelixLens =
-    params.get('lens') === 'cost' || matchedModel?.lensOnly === 'cost'
+    params.get('lens') === 'cost' || costBasis === 'task' || matchedModel?.lensOnly === 'cost'
       ? 'cost'
       : 'intelligence';
 
@@ -496,6 +511,7 @@ function parseHelixHash(rawHash: string): ParsedHelixHash | null {
   return {
     view,
     lens,
+    costBasis,
     selectedId,
     soloLab,
     t,
@@ -508,6 +524,7 @@ function buildHelixHash(): string {
   const parts: string[] = [];
   if (cur.view !== 'present') parts.push(`view=${cur.view}`);
   if (cur.lens !== 'intelligence') parts.push(`lens=${cur.lens}`);
+  if (cur.lens === 'cost' && cur.costBasis === 'task') parts.push('basis=task');
   if (cur.soloLab) parts.push(`solo=${cur.soloLab}`);
   if (cur.t < 0.995) parts.push(`t=${cur.t.toFixed(2)}`);
   if (cur.selectedId && cur.selectedId !== DEFAULT_HELIX_ID) {
@@ -586,6 +603,7 @@ function applyHashFromLocation(instant: boolean) {
     scene.setHelixState({
       view: parsed.view,
       lens: parsed.lens,
+      costBasis: parsed.costBasis,
       selectedId: parsed.selectedId,
       soloLab: parsed.soloLab,
       t: parsed.t,
@@ -726,7 +744,7 @@ if (infoPopover) {
     </div>
     <section class="info-section">
       <p><strong>AA v5.1</strong> uses primary Artificial Analysis Intelligence Index v5.1 scores (late 2026); <strong>Normalized est.</strong> cross-walks 2012-early 2026 milestones onto the same scale.</p>
-      <p><code>Blended $/1M</code> = (3 &times; input + output) &divide; 4. <code>$/pt</code> = Blended &divide; Index (<code>vs GPT-4</code> baseline at <code>$2.68/pt</code>).</p>
+      <p><code>Blended $/1M</code> = (3 &times; input + output) &divide; 4. <code>$/pt</code> = Blended &divide; Index (<code>vs GPT-4</code> baseline at <code>$2.68/pt</code>). <code>AA Index Task</code> = weighted USD per AA v5.1 task, including thinking tokens and caching.</p>
       <p>The time axis compresses 2012-Mar 2023 (28%) to preserve 2023-2026 release detail (72%).</p>
     </section>
     <section class="info-section">

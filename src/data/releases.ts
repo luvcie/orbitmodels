@@ -80,6 +80,8 @@ export interface ReleaseEntry {
   pricePerM: string;
   /** 3:1 input:output blended USD per 1M tokens, or null for research/subscription-only releases. */
   blendedPricePerM: number | null;
+  /** Weighted average USD per Artificial Analysis Intelligence Index v5.1 task (includes thinking tokens). */
+  costPerTaskUsd?: number | null;
   /** Optional restriction so efficiency/value models appear in Cost / Intelligence without displacing a lab's Intelligence flagship. */
   lensOnly?: 'cost';
   summary: string;
@@ -816,6 +818,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'Colossus RL cluster',
     pricePerM: '$2 / $6',
     blendedPricePerM: 3.0,
+    costPerTaskUsd: 16.07,
     summary: 'xAI late-2026 release scoring 34 (max effort) on AA Intelligence Index v5.1, trailing leading open-weight rivals.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/grok-4-7' }],
   },
@@ -871,6 +874,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '1M ctx native multimodal',
     pricePerM: '$1.50 / $4.50',
     blendedPricePerM: 2.25,
+    costPerTaskUsd: 3.65,
     summary: 'Alibaba Qwen 4 flagship scoring 39 on AA v5.1 with native vision/video understanding and default reasoning traces.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen4-max' }],
   },
@@ -886,6 +890,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'TPU Ironwood / v6 era',
     pricePerM: '$3 / $15',
     blendedPricePerM: 6.0,
+    costPerTaskUsd: 6.99,
     summary: 'Following Gemini 4 Argon and Carbon, Neon broke Google out of its lull with top-tier reasoning and 1M+ multimodal context.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemini-4-neon' }],
   },
@@ -901,6 +906,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'Long-horizon RL stack',
     pricePerM: '$1.40 / $4.40',
     blendedPricePerM: 2.15,
+    costPerTaskUsd: 6.57,
     summary: 'Z.ai loop-transformer architecture reaching 37 on AA v5.1 for extended multi-step reasoning and software agents.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/glm-5-4' }],
   },
@@ -918,6 +924,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '1M ctx MSA2 + MFlashKV',
     pricePerM: '$0.80 / $3.10',
     blendedPricePerM: 1.38,
+    costPerTaskUsd: 1.82,
     summary: 'Natively multimodal 2.74T MoE scoring 43 on AA Intelligence Index v5.1 (#6 lab on AA v5.1, Dec 2026) with strong cost efficiency.',
     sources: [
       { label: 'MiniMax Blog', url: 'https://www.minimax.io/blog/m4' },
@@ -937,6 +944,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '10^26+ FLOP era',
     pricePerM: '$8 / $40',
     blendedPricePerM: 16.0,
+    costPerTaskUsd: 8.71,
     summary: 'Rapid Astra 6.2 -> 6.3 cadence setting new watermarks in code migration (~89.6% Vals AI) and agentic engineering.',
     sources: [
       { label: 'OpenAI Post', url: 'https://openai.com/index/introducing-gpt-6-3-astra/' },
@@ -956,6 +964,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '1M ctx, MIT open weights',
     pricePerM: '$0.30 / $1.20 (peak)',
     blendedPricePerM: 0.53,
+    costPerTaskUsd: 1.17,
     summary: 'MIT-licensed multimodal MoE (1214 snapshot) scoring up to 40 on AA Intelligence Index v5.1 with adjustable reasoning effort and ultra-low pricing.',
     sources: [
       { label: 'Hugging Face', url: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash' },
@@ -974,6 +983,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'Nemotron Coalition MoE',
     pricePerM: '$0.21 / $0.60',
     blendedPricePerM: 0.31,
+    costPerTaskUsd: 0.83,
     summary: 'Top open-weight model outside China on AA v5.1 (37), delivering frontier coding capability at ultra-low flash pricing.',
     sources: [
       { label: 'Mistral Announcement', url: 'https://mistral.ai/news/mistral-5' },
@@ -993,6 +1003,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '1M ctx, single H100 MoE',
     pricePerM: '$0.10 / $0.30',
     blendedPricePerM: 0.15,
+    costPerTaskUsd: 0.48,
     lensOnly: 'cost',
     summary: 'Ultra-efficient 95B/6.7B-active Nemotron Coalition MoE scoring 34 on AA v5.1 at $0.10/$0.30 per 1M tokens, setting the open-weight value frontier.',
     sources: [
@@ -1014,6 +1025,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'Local / Consumer GPU',
     pricePerM: '$0.30 / $1.20',
     blendedPricePerM: 0.53,
+    costPerTaskUsd: 2.77,
     lensOnly: 'cost',
     summary: 'Compact 30B Apache 2.0 multimodal model scoring 31 on AA v5.1, leading open-weight models under 40B for local agents and value efficiency.',
     sources: [
@@ -1034,6 +1046,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: 'Kimi K3.2 RL stack',
     pricePerM: '$0.30 / $1.20',
     blendedPricePerM: 0.53,
+    costPerTaskUsd: 1.59,
     summary: 'Moonshot AI December 2026 release scoring 44 on AA Intelligence Index v5.1, leading open-weight models at flash pricing.',
     sources: [{ label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/kimi-k3-2-flash' }],
   },
@@ -1051,6 +1064,7 @@ export const RELEASES: readonly ReleaseEntry[] = [
     compute: '10^26+ FLOP era',
     pricePerM: '$4 / $20',
     blendedPricePerM: 8.0,
+    costPerTaskUsd: 11.55,
     summary: 'Captured #1 on Artificial Analysis Intelligence Index v5.1 (65) with ~73% on Terminal-Bench 4.1.',
     sources: [
       { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-opus-5-6' },
@@ -1197,6 +1211,16 @@ export function labFirstReleaseT(lab: LabId): number {
 export function costPerIndex(r: { blendedPricePerM: number | null; index: number }): number | null {
   if (r.blendedPricePerM === null) return null;
   return r.blendedPricePerM / Math.max(1, r.index);
+}
+
+export function taskCostPerIndex(r: { costPerTaskUsd?: number | null; index: number }): number | null {
+  if (r.costPerTaskUsd === undefined || r.costPerTaskUsd === null) return null;
+  return r.costPerTaskUsd / Math.max(1, r.index);
+}
+
+export function formatTaskCost(v: number | null | undefined): string {
+  if (v === null || v === undefined) return 'N/A';
+  return `$${v.toFixed(2)}`;
 }
 
 export function formatBlendedPrice(p: number | null): string {

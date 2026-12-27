@@ -533,13 +533,58 @@ check(
     costLens.flashR < costLens.gptR - 40 &&
     costLens.metaMetric.includes('$0.017') &&
     costLens.metaR < costLens.gptR - 30 &&
-    costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (best value)') &&
+    costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (blended $/1M)') &&
     costLens.readout.includes('12 priced') &&
     costLens.readout.includes('vs GPT-4') &&
     costLens.visibleLabels === 12,
   `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
+
+// 4b) Switch Cost basis from $/1M to $/task (AA benchmark run cost including thinking tokens)
+await hPage.click('[data-cost-basis="task"]');
+await hPage.waitForTimeout(750);
+const taskBasis = await hPage.evaluate(() => {
+  const active = window.__orbit.scene.helixActiveModels();
+  const byModel = Object.fromEntries(active.map((m) => [m.release.model, m]));
+  const cardText = document.getElementById('helix-card')?.textContent ?? '';
+  return {
+    basis: window.__orbit.scene.helixState().costBasis,
+    readout: document.getElementById('helix-readout')?.textContent?.trim() ?? '',
+    core: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
+    nanoR: byModel['Mistral 5 Nano']?.radius ?? 999,
+    nanoMetric: byModel['Mistral 5 Nano']?.metricText ?? '',
+    gptR: byModel['GPT-6.3 Astra']?.radius ?? 999,
+    gptMetric: byModel['GPT-6.3 Astra']?.metricText ?? '',
+    opusR: byModel['Claude Opus 5.6']?.radius ?? 0,
+    opusMetric: byModel['Claude Opus 5.6']?.metricText ?? '',
+    grokR: byModel['Grok 4.7']?.radius ?? 0,
+    grokMetric: byModel['Grok 4.7']?.metricText ?? '',
+    hasTaskRow: cardText.includes('AA Index Task') && cardText.includes('$11.55'),
+    visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
+      (el) => parseFloat(el.style.opacity || '0') > 0.5,
+    ).length,
+  };
+});
+check(
+  'Cost / Intelligence $/task basis flips GPT-6.3 Astra inside Claude Opus 5.6 and pushes verbose Grok 4.7 outermost',
+  taskBasis.basis === 'task' &&
+    taskBasis.nanoMetric.includes('$0.48') &&
+    taskBasis.gptMetric.includes('$8.71') &&
+    taskBasis.opusMetric.includes('$11.55') &&
+    taskBasis.grokMetric.includes('$16.07') &&
+    taskBasis.nanoR < taskBasis.gptR &&
+    taskBasis.gptR < taskBasis.opusR &&
+    taskBasis.opusR < taskBasis.grokR &&
+    taskBasis.core.includes('$0.48 / task') &&
+    taskBasis.readout.includes('12 benchmarked') &&
+    taskBasis.hasTaskRow &&
+    taskBasis.visibleLabels === 12,
+  `nanoR=${fmt(taskBasis.nanoR, 1)} (${taskBasis.nanoMetric}) gptR=${fmt(taskBasis.gptR, 1)} (${taskBasis.gptMetric}) opusR=${fmt(taskBasis.opusR, 1)} (${taskBasis.opusMetric}) grokR=${fmt(taskBasis.grokR, 1)} (${taskBasis.grokMetric}) core="${taskBasis.core}"`,
+);
+await hPage.screenshot({ path: `${SHOTS}/13b-helix-cost-task.png` });
+await hPage.click('[data-cost-basis="token"]');
+await hPage.waitForTimeout(250);
 
 // 5) Cycle playback speed (1x -> 2x -> 4x -> 0.5x -> 1x) & collapse/expand bottom chart
 await hPage.click('[data-lens="intelligence"]');

@@ -15,6 +15,7 @@ import {
   formatBlendedPrice,
   formatCostPerPt,
   formatIsoDate,
+  formatTaskCost,
   frontierIndexAt,
   labActiveReleaseAt,
   leaderCostPerIndexAt,
@@ -24,10 +25,11 @@ import {
   releasesForLens,
   tToDateLabel,
   tToMonthYear,
+  taskCostPerIndex,
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixLens, HelixState, HelixView } from './helix';
+import type { HelixCostBasis, HelixLens, HelixState, HelixView } from './helix';
 
 export interface HelixUiHandle {
   sync(state: HelixState): void;
@@ -47,9 +49,12 @@ const SPEED_STEPS = [0.5, 1, 2, 4] as const;
 
 function subtitleFor(state: HelixState): string {
   if (state.view === 'full') return '2012-2026 ascending capability helix · Click any node';
-  return state.lens === 'intelligence'
-    ? 'Closer to core = higher Intelligence Index · Drag to tilt'
-    : 'Closer to core = lower $/Intelligence (best value) · Drag to tilt';
+  if (state.lens === 'intelligence') {
+    return 'Closer to core = higher Intelligence Index · Drag to tilt';
+  }
+  return state.costBasis === 'task'
+    ? 'Closer to core = lower AA benchmark cost per Intelligence pt (includes thinking tokens) · Drag to tilt'
+    : 'Closer to core = lower $/Intelligence (blended $/1M) · Drag to tilt';
 }
 
 const GPT4_ENTRY = TIMED_RELEASES.find((r) => r.id === 'gpt-4') ?? TIMED_RELEASES[0];
@@ -64,6 +69,7 @@ export function createHelixUi(
     onStepRelease(delta: -1 | 1): void;
     onClickLab(lab: LabId): void;
     onChangeLens(lens: HelixLens): void;
+    onChangeCostBasis(basis: HelixCostBasis): void;
     onChangeView(view: HelixView): void;
     onTogglePlay(playing: boolean): void;
   },
@@ -79,6 +85,11 @@ export function createHelixUi(
         <div class="helix-group" id="helix-lens-group" role="group" aria-label="Orbital radius lens">
           <button type="button" class="helix-pill" data-lens="intelligence" aria-pressed="false">Intelligence</button>
           <button type="button" class="helix-pill" data-lens="cost" aria-pressed="false">Cost / Intelligence</button>
+        </div>
+        <span class="helix-divider helix-basis-divider is-hidden" id="helix-basis-divider" aria-hidden="true"></span>
+        <div class="helix-group helix-basis-group is-hidden" id="helix-basis-group" role="group" aria-label="Cost metric basis">
+          <button type="button" class="helix-pill helix-basis-btn" data-cost-basis="token" aria-pressed="true" title="Blended API price per 1M tokens">$/1M</button>
+          <button type="button" class="helix-pill helix-basis-btn" data-cost-basis="task" aria-pressed="false" title="Real USD per Artificial Analysis Intelligence Index v5.1 task (includes thinking tokens)">$/task</button>
         </div>
         <button type="button" class="helix-card-reopen" id="helix-card-reopen" aria-label="Show specimen details">
           <span class="reopen-full">Specimen</span>
@@ -137,6 +148,8 @@ export function createHelixUi(
   const subtitleEl = root.querySelector<HTMLElement>('#helix-subtitle')!;
   const dividerEl = root.querySelector<HTMLElement>('#helix-divider')!;
   const lensGroupEl = root.querySelector<HTMLElement>('#helix-lens-group')!;
+  const basisDividerEl = root.querySelector<HTMLElement>('#helix-basis-divider')!;
+  const basisGroupEl = root.querySelector<HTMLElement>('#helix-basis-group')!;
   const cardEl = root.querySelector<HTMLElement>('#helix-card')!;
   const reopenBtn = root.querySelector<HTMLButtonElement>('#helix-card-reopen')!;
   const dockEl = root.querySelector<HTMLElement>('#helix-dock')!;
@@ -161,6 +174,7 @@ export function createHelixUi(
   const legendEl = root.querySelector<HTMLElement>('#helix-legend')!;
   const curveKeyEl = root.querySelector<HTMLElement>('#helix-curve-key')!;
   const lensBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-lens]')];
+  const basisBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-cost-basis]')];
   const viewBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-view]')];
 
   const ctx = curveCanvas.getContext('2d')!;
@@ -216,6 +230,11 @@ export function createHelixUi(
       b.classList.toggle('is-active', active);
       b.setAttribute('aria-pressed', String(active));
     });
+    basisBtns.forEach((b) => {
+      const active = b.dataset.costBasis === state.costBasis;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
     viewBtns.forEach((b) => {
       const active = b.dataset.view === state.view;
       b.classList.toggle('is-active', active);
@@ -261,7 +280,8 @@ export function createHelixUi(
       (state.selectedId ? TIMED_RELEASES.find((r) => r.id === state.selectedId) : null) ??
       nearestReleaseFor(state.t, state.soloLab);
     const chartLens = effectiveChartLens();
-    const cardKey = `${rel.id}|${chartLens}`;
+    const basis = chartLens === 'cost' ? state.costBasis : 'token';
+    const cardKey = `${rel.id}|${chartLens}|${basis}`;
     if (cardKey === lastCardKey) return;
     lastCardKey = cardKey;
 
@@ -270,6 +290,12 @@ export function createHelixUi(
     const shortTag = rel.kind === 'paper' ? 'Paper' : rel.openWeights ? 'Open' : 'Closed';
     const cptVal = costPerIndex(rel);
     const cpt = cptVal === null ? 'N/A' : `${formatCostPerPt(cptVal)} / pt`;
+    const taskUsd = rel.costPerTaskUsd ?? null;
+    const taskPtVal = taskCostPerIndex(rel);
+    const taskRowHtml =
+      taskUsd !== null
+        ? `<div class="helix-spec-row"><dt>AA Index Task</dt><dd>${formatTaskCost(taskUsd)} / task</dd></div>`
+        : '';
     const blendedStr =
       rel.blendedPricePerM !== null
         ? rel.pricePerM && !/^n\/a/i.test(rel.pricePerM)
@@ -279,25 +305,35 @@ export function createHelixUi(
     const computeHtml = rel.compute.replace(/10\^(\d+)/g, '10<sup>$1</sup>');
 
     const heroHtml =
-      chartLens === 'cost'
+      chartLens === 'cost' && basis === 'task'
         ? `
           <div class="helix-hero-datum is-cost">
-            <span class="helix-hero-val">${cptVal === null ? 'N/A' : formatCostPerPt(cptVal)}</span>
+            <span class="helix-hero-val">${formatTaskCost(taskUsd)}</span>
             <div class="helix-hero-caption">
-              <span>per Intelligence pt</span>
-              <span>${rel.index} ${rel.indexBasis}</span>
+              <span>per AA Index task</span>
+              <span>${rel.index} ${rel.indexBasis}${taskPtVal !== null ? ` · ${formatCostPerPt(taskPtVal)}/pt` : ''}</span>
             </div>
           </div>
         `
-        : `
-          <div class="helix-hero-datum">
-            <span class="helix-hero-val">${rel.index}</span>
-            <div class="helix-hero-caption">
-              <span>${rel.indexBasis} Index</span>
-              <span>${tag}</span>
+        : chartLens === 'cost'
+          ? `
+            <div class="helix-hero-datum is-cost">
+              <span class="helix-hero-val">${cptVal === null ? 'N/A' : formatCostPerPt(cptVal)}</span>
+              <div class="helix-hero-caption">
+                <span>per Intelligence pt</span>
+                <span>${rel.index} ${rel.indexBasis}</span>
+              </div>
             </div>
-          </div>
-        `;
+          `
+          : `
+            <div class="helix-hero-datum">
+              <span class="helix-hero-val">${rel.index}</span>
+              <div class="helix-hero-caption">
+                <span>${rel.indexBasis} Index</span>
+                <span>${tag}</span>
+              </div>
+            </div>
+          `;
 
     const firstRowHtml =
       chartLens === 'cost'
@@ -320,6 +356,7 @@ export function createHelixUi(
       <dl class="helix-specs">
         ${firstRowHtml}
         <div class="helix-spec-row"><dt>Blended $/1M</dt><dd>${blendedStr}</dd></div>
+        ${taskRowHtml}
         <div class="helix-spec-row"><dt>Architecture</dt><dd>${rel.params}</dd></div>
         <div class="helix-spec-row"><dt>Compute</dt><dd>${computeHtml}</dd></div>
       </dl>
@@ -687,11 +724,30 @@ export function createHelixUi(
       : '';
     subtitleEl.textContent = subtitleFor(state);
     const hideLens = state.view === 'full';
+    const hideBasis = hideLens || state.lens !== 'cost';
     lensGroupEl.classList.toggle('is-hidden', hideLens);
     dividerEl.classList.toggle('is-hidden', hideLens);
+    basisGroupEl.classList.toggle('is-hidden', hideBasis);
+    basisDividerEl.classList.toggle('is-hidden', hideBasis);
 
     if (effectiveChartLens() === 'intelligence') {
       readoutEl.innerHTML = `<strong>${activeCount}</strong> active · Frontier <strong>${frontierIndexAt(state.t).toFixed(0)}</strong> · Open <strong>${openIndexAt(state.t).toFixed(0)}</strong>`;
+    } else if (state.costBasis === 'task') {
+      const benchmarked = activeAtT.filter((r) => taskCostPerIndex(r) !== null);
+      if (!benchmarked.length) {
+        readoutEl.innerHTML = `<strong>AA v5.1</strong> task cost tracked from late 2026`;
+      } else {
+        let bestTask = benchmarked[0];
+        let bestRatio = taskCostPerIndex(bestTask) ?? Infinity;
+        for (const r of benchmarked) {
+          const ratio = taskCostPerIndex(r) ?? Infinity;
+          if (ratio < bestRatio) {
+            bestRatio = ratio;
+            bestTask = r;
+          }
+        }
+        readoutEl.innerHTML = `<strong>${benchmarked.length}</strong> benchmarked · Best <strong>${formatTaskCost(bestTask.costPerTaskUsd)}/task</strong> (incl. thinking tokens)`;
+      }
     } else if (state.t < FIRST_PRICED_T) {
       readoutEl.innerHTML = `<strong>${activeCount}</strong> active · Pre-API academic era`;
     } else {
@@ -827,6 +883,15 @@ export function createHelixUi(
       state = { ...state, lens: nextLens };
       syncButtons();
       hooks.onChangeLens(nextLens);
+    });
+  });
+
+  basisBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextBasis = btn.dataset.costBasis as HelixCostBasis;
+      state = { ...state, costBasis: nextBasis };
+      syncButtons();
+      hooks.onChangeCostBasis(nextBasis);
     });
   });
 

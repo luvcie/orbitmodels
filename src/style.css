@@ -991,6 +991,12 @@ button {
   border-bottom-color: var(--amber);
 }
 
+.helix-basis-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
 .helix-card {
   position: absolute;
   top: calc(68px + env(safe-area-inset-top));
@@ -1737,8 +1743,19 @@ button {
   .helix-toolbar-row {
     min-height: 24px;
     gap: 8px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    row-gap: 4px;
     align-items: center;
+  }
+
+  .helix-basis-divider {
+    display: none;
+  }
+
+  .helix-basis-group {
+    order: 3;
+    flex-basis: 100%;
+    gap: 12px;
   }
 
   .helix-group {

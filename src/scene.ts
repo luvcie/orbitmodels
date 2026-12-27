@@ -10,7 +10,9 @@ import {
   TIMED_RELEASES,
   costPerIndex,
   formatCostPerPt,
+  formatTaskCost,
   frontierIndexAt,
+  taskCostPerIndex,
   type LabId,
   type TimedRelease,
 } from './data/releases';
@@ -439,6 +441,7 @@ export function createScene(
       selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
       soloLab: null,
       lens: 'intelligence',
+      costBasis: 'token',
       view: 'present',
     };
     return {
@@ -804,6 +807,7 @@ export function createScene(
     selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
     soloLab: null,
     lens: 'intelligence',
+    costBasis: 'token',
     view: 'present',
   };
 
@@ -1988,7 +1992,25 @@ export function createScene(
       const isCostCore = !isFullHelix && helixState.lens === 'cost';
       let coreTitleText: string;
       let coreScoreText: string;
-      if (isCostCore) {
+      if (isCostCore && helixState.costBasis === 'task') {
+        let bestTaskCost = Infinity;
+        let bestTaskRatio = Infinity;
+        for (const m of activeModels) {
+          const ratio = taskCostPerIndex(m.release);
+          const taskUsd = m.release.costPerTaskUsd;
+          if (ratio !== null && taskUsd !== null && taskUsd !== undefined && ratio < bestTaskRatio) {
+            bestTaskRatio = ratio;
+            bestTaskCost = taskUsd;
+          }
+        }
+        if (Number.isFinite(bestTaskCost)) {
+          coreTitleText = 'BEST VALUE';
+          coreScoreText = `${formatTaskCost(bestTaskCost)} / task`;
+        } else {
+          coreTitleText = 'AA v5.1';
+          coreScoreText = 'LATE 2026';
+        }
+      } else if (isCostCore) {
         let bestCpt = Infinity;
         for (const m of activeModels) {
           const c = costPerIndex(m.release);
