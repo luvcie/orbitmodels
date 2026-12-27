@@ -50,7 +50,7 @@ export const BODIES: Record<BodyId, OrbitBody> = {
   qwen: {
     id: 'qwen',
     label: 'Qwen',
-    blurb: '0.5B, 7B, 32B, 72B, 110B, 235B, 397B. Open weights drifting endlessly in every size.',
+    blurb: '0.5B, 7B, 27B, 32B, 72B, 235B, 397B. Open weights drifting endlessly in every size.',
     accent: '#9d8eff',
   },
   asteroid: {
@@ -390,9 +390,9 @@ export function satellitePosition(time: number): Vec3 {
 export const QWEN_MODELS = [
   { size: '0.5B', scale: 4.4 },
   { size: '7B', scale: 5.4 },
-  { size: '32B', scale: 6.5 },
-  { size: '72B', scale: 7.6 },
-  { size: '110B', scale: 8.6 },
+  { size: '27B', scale: 6.4 },
+  { size: '32B', scale: 7.3 },
+  { size: '72B', scale: 8.4 },
   { size: '235B', scale: 9.6 },
   { size: '397B', scale: 10.8 },
 ] as const;

@@ -80,6 +80,8 @@ export interface ReleaseEntry {
   pricePerM: string;
   /** 3:1 input:output blended USD per 1M tokens, or null for research/subscription-only releases. */
   blendedPricePerM: number | null;
+  /** Optional restriction so efficiency/value models appear in Cost / Intelligence without displacing a lab's Intelligence flagship. */
+  lensOnly?: 'cost';
   summary: string;
   sources: readonly SourceLink[];
 }
@@ -980,6 +982,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
+    id: 'muse-glimmer-1-5',
+    date: '2026-12-18',
+    lab: 'meta',
+    model: 'Muse Glimmer 1.5',
+    shortLabel: 'Muse Glimmer 1.5',
+    index: 31,
+    indexBasis: 'AA v5.1',
+    openWeights: true,
+    params: '30B Dense (1M, Apache 2.0)',
+    compute: 'Local / Consumer GPU',
+    pricePerM: '$0.30 / $1.20',
+    blendedPricePerM: 0.53,
+    lensOnly: 'cost',
+    summary: 'Compact 30B Apache 2.0 multimodal model scoring 31 on AA v5.1, leading open-weight models under 40B for local agents and value efficiency.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/muse-glimmer-1-5' },
+    ],
+  },
+  {
     id: 'kimi-k3-2-flash',
     date: '2026-12-21',
     lab: 'kimi',
@@ -1076,6 +1098,17 @@ export const TIMED_RELEASES: readonly TimedRelease[] = RELEASES.map((r) => ({
   t: dateToT(r.date),
 })).sort((a, b) => a.t - b.t);
 
+export type ReleaseLens = 'intelligence' | 'cost';
+
+const INTELLIGENCE_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
+  (r) => r.lensOnly !== 'cost',
+);
+
+/** Releases visible for a given lens: Cost includes efficiency models; Intelligence shows flagships & landmarks. */
+export function releasesForLens(lens: ReleaseLens = 'intelligence'): readonly TimedRelease[] {
+  return lens === 'cost' ? TIMED_RELEASES : INTELLIGENCE_RELEASES;
+}
+
 // Build monotonically rising frontier envelopes (overall & open-weights)
 function buildEnvelope(items: readonly TimedRelease[], baselineScore: number): Array<[number, number]> {
   const pts: Array<[number, number]> = [[0, baselineScore]];
@@ -1090,9 +1123,9 @@ function buildEnvelope(items: readonly TimedRelease[], baselineScore: number): A
   return pts;
 }
 
-const FRONTIER_ENV = buildEnvelope(TIMED_RELEASES, 1);
+const FRONTIER_ENV = buildEnvelope(INTELLIGENCE_RELEASES, 1);
 const OPEN_ENV = buildEnvelope(
-  TIMED_RELEASES.filter((r) => r.openWeights),
+  INTELLIGENCE_RELEASES.filter((r) => r.openWeights),
   1,
 );
 
@@ -1230,22 +1263,46 @@ export function labFirstRelease(lab: LabId): TimedRelease | null {
   return LAB_RELEASES[lab][0] ?? null;
 }
 
-/** Latest model published by `lab` on or before date `t`, or null if the lab had not launched yet. */
-export function labActiveReleaseAt(lab: LabId, t: number): TimedRelease | null {
+/**
+ * Latest model published by `lab` on or before date `t`, or null if the lab had not launched yet.
+ * In `intelligence` lens, skips `lensOnly: 'cost'` efficiency models so a lab's flagship stays in orbit.
+ * In `cost` lens, prefers the latest commercially priced model (including efficiency models like Muse Glimmer 1.5).
+ */
+export function labActiveReleaseAt(
+  lab: LabId,
+  t: number,
+  lens: ReleaseLens = 'intelligence',
+): TimedRelease | null {
   const list = LAB_RELEASES[lab];
+  if (lens === 'cost') {
+    let latestPriced: TimedRelease | null = null;
+    let latestAny: TimedRelease | null = null;
+    for (const r of list) {
+      if (r.t <= t + 0.002) {
+        latestAny = r;
+        if (r.blendedPricePerM !== null) latestPriced = r;
+      } else {
+        break;
+      }
+    }
+    return latestPriced ?? latestAny;
+  }
   let latest: TimedRelease | null = null;
   for (const r of list) {
-    if (r.t <= t + 0.002) latest = r;
-    else break;
+    if (r.t <= t + 0.002) {
+      if (r.lensOnly !== 'cost') latest = r;
+    } else {
+      break;
+    }
   }
   return latest;
 }
 
-/** All commercial labs that existed on or before date `t`, paired with their latest release at that moment. */
-export function activeReleasesAt(t: number): TimedRelease[] {
+/** All commercial labs that existed on or before date `t`, paired with their active release for `lens`. */
+export function activeReleasesAt(t: number, lens: ReleaseLens = 'intelligence'): TimedRelease[] {
   const out: TimedRelease[] = [];
   for (const lab of LAB_ORDER) {
-    const rel = labActiveReleaseAt(lab, t);
+    const rel = labActiveReleaseAt(lab, t, lens);
     if (rel) out.push(rel);
   }
   return out;

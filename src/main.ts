@@ -17,6 +17,7 @@ import {
   labActiveReleaseAt,
   labFirstRelease,
   orgMeta,
+  releasesForLens,
   type LabId,
   type TimedRelease,
 } from './data/releases';
@@ -154,13 +155,22 @@ function pinPhase(index: number) {
 
 const orbit = createOrbit(motion);
 
-function latestReleaseAt(t: number, soloLab: LabId | null): TimedRelease {
-  const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
+function effectiveLensOf(cur: { view: HelixView; lens: HelixLens }): HelixLens {
+  return cur.view === 'full' ? 'intelligence' : cur.lens;
+}
+
+function latestReleaseAt(
+  t: number,
+  soloLab: LabId | null,
+  lens: HelixLens = 'intelligence',
+): TimedRelease {
+  const base = releasesForLens(lens);
+  const pool = soloLab ? base.filter((r) => r.lab === soloLab) : base;
   let best: TimedRelease | null = null;
   for (const r of pool) {
     if (r.t <= t + 0.005) best = r;
   }
-  return best ?? pool[0] ?? TIMED_RELEASES[0];
+  return best ?? pool[0] ?? base[0];
 }
 
 // ------------------------------------------------------------ scene
@@ -190,7 +200,7 @@ const scene = createScene(canvas, motion, {
           nextT = 1;
           helixUi.setPlaying(false);
         }
-        const latest = latestReleaseAt(nextT, cur.soloLab);
+        const latest = latestReleaseAt(nextT, cur.soloLab, effectiveLensOf(cur));
         scene.setHelixState({ t: nextT, selectedId: latest.id });
         helixUi.sync(scene.helixState());
         scheduleHashSync(false);
@@ -268,9 +278,10 @@ const scene = createScene(canvas, motion, {
   },
   onHelixCoreClick() {
     const cur = scene.helixState();
-    const active = activeReleasesAt(cur.t);
+    const effLens = effectiveLensOf(cur);
+    const active = activeReleasesAt(cur.t, effLens);
     let leader: TimedRelease | null = null;
-    if (cur.view !== 'full' && cur.lens === 'cost') {
+    if (effLens === 'cost') {
       let bestCost = Infinity;
       for (const r of active) {
         const c = costPerIndex(r);
@@ -289,7 +300,7 @@ const scene = createScene(canvas, motion, {
         }
       }
     }
-    if (!leader) leader = latestReleaseAt(cur.t, null);
+    if (!leader) leader = latestReleaseAt(cur.t, null, effLens);
     if (!leader) return;
     void sound.start();
     syncSoundUi();
@@ -308,8 +319,10 @@ const scene = createScene(canvas, motion, {
 function stepHelixMilestone(delta: -1 | 1) {
   helixUi.setPlaying(false);
   const cur = scene.helixState();
-  const pool = cur.soloLab ? TIMED_RELEASES.filter((r) => r.lab === cur.soloLab) : TIMED_RELEASES;
-  const curId = cur.selectedId ?? latestReleaseAt(cur.t, cur.soloLab).id;
+  const effLens = effectiveLensOf(cur);
+  const base = releasesForLens(effLens);
+  const pool = cur.soloLab ? base.filter((r) => r.lab === cur.soloLab) : base;
+  const curId = cur.selectedId ?? latestReleaseAt(cur.t, cur.soloLab, effLens).id;
   const idx = Math.max(0, pool.findIndex((r) => r.id === curId));
   const next = pool[Math.max(0, Math.min(pool.length - 1, idx + delta))];
   if (!next) return;
@@ -345,7 +358,7 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onClickLab(lab: LabId) {
     helixUi.setPlaying(false);
     const cur = scene.helixState();
-    const activeRel = labActiveReleaseAt(lab, cur.t);
+    const activeRel = labActiveReleaseAt(lab, cur.t, effectiveLensOf(cur));
     if (!activeRel) {
       // Lab did not exist yet at date t: jump straight to its first release!
       const first = labFirstRelease(lab);
@@ -374,12 +387,33 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
     scheduleHashSync(true);
   },
   onChangeLens(lens: HelixLens) {
-    scene.setHelixState({ lens });
+    const cur = scene.helixState();
+    let nextSelectedId = cur.selectedId;
+    if (cur.selectedId) {
+      const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
+      if (sel && sel.lab !== 'foundations') {
+        if (lens === 'intelligence' && sel.lensOnly === 'cost') {
+          nextSelectedId = labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id ?? nextSelectedId;
+        } else if (lens === 'cost' && sel.blendedPricePerM === null) {
+          const priced = labActiveReleaseAt(sel.lab, cur.t, 'cost');
+          if (priced && priced.blendedPricePerM !== null) nextSelectedId = priced.id;
+        }
+      }
+    }
+    scene.setHelixState({ lens, selectedId: nextSelectedId });
     syncHelixUi();
     scheduleHashSync(true);
   },
   onChangeView(view: HelixView) {
-    scene.setHelixState({ view });
+    const cur = scene.helixState();
+    let nextSelectedId = cur.selectedId;
+    if (view === 'full' && cur.selectedId) {
+      const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
+      if (sel && sel.lab !== 'foundations' && sel.lensOnly === 'cost') {
+        nextSelectedId = labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id ?? nextSelectedId;
+      }
+    }
+    scene.setHelixState({ view, selectedId: nextSelectedId });
     if (view === 'full') {
       helixUi.setCardOpen(false);
     } else if (window.innerWidth > 900 && scene.helixState().selectedId !== null) {
@@ -393,7 +427,8 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   },
   onTogglePlay(on) {
     if (on && scene.helixState().t >= 0.99) {
-      const first = latestReleaseAt(0, scene.helixState().soloLab);
+      const cur = scene.helixState();
+      const first = latestReleaseAt(0, cur.soloLab, effectiveLensOf(cur));
       scene.setHelixState({ t: 0, selectedId: first.id });
     }
     if (on && motion.paused) {
@@ -426,18 +461,20 @@ function parseHelixHash(rawHash: string): ParsedHelixHash | null {
   const params = new URLSearchParams(rest.replace(/^[&?]+/, ''));
 
   const view: HelixView = params.get('view') === 'full' ? 'full' : 'present';
-  const lens: HelixLens = params.get('lens') === 'cost' ? 'cost' : 'intelligence';
+  const modelParam = params.get('m');
+  const matchedModel = modelParam
+    ? TIMED_RELEASES.find((r) => r.id === modelParam) ?? null
+    : null;
+  const lens: HelixLens =
+    params.get('lens') === 'cost' || matchedModel?.lensOnly === 'cost'
+      ? 'cost'
+      : 'intelligence';
 
   const soloParam = params.get('solo');
   const soloLab: LabId | null =
     soloParam && Object.prototype.hasOwnProperty.call(LABS, soloParam)
       ? (soloParam as LabId)
       : null;
-
-  const modelParam = params.get('m');
-  const matchedModel = modelParam
-    ? TIMED_RELEASES.find((r) => r.id === modelParam) ?? null
-    : null;
 
   const tParam = params.get('t');
   const parsedT = tParam !== null ? Number.parseFloat(tParam) : Number.NaN;

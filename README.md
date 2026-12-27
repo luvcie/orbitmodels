@@ -33,7 +33,7 @@ A faithful 3D orbital realization of the three-cycle AI model race diagram:
 - **Grok Observation Satellite:** Station-keeping overhead with solar arrays
   and a parabolic dish that tracks the nearest passing model.
 - **Qwen Asteroid Belt:** A diagonal stream of 260 tumbling 3D rocky asteroids
-  spanning seven Qwen weight tiers (`0.5B`, `7B`, `32B`, `72B`, `110B`, `235B`,
+  spanning seven Qwen weight tiers (`0.5B`, `7B`, `27B`, `32B`, `72B`, `235B`,
   `397B`).
 
 ### 2. Helix Mode (2012-2026 Time Machine)

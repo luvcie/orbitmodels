@@ -21,6 +21,7 @@ import {
   minCostPerIndexAt,
   openIndexAt,
   orgMeta,
+  releasesForLens,
   tToDateLabel,
   tToMonthYear,
   type LabId,
@@ -200,12 +201,13 @@ export function createHelixUi(
   };
 
   const nearestReleaseFor = (t: number, soloLab: LabId | null): TimedRelease => {
-    const pool = soloLab ? TIMED_RELEASES.filter((r) => r.lab === soloLab) : TIMED_RELEASES;
+    const base = releasesForLens(effectiveChartLens());
+    const pool = soloLab ? base.filter((r) => r.lab === soloLab) : base;
     let best: TimedRelease | null = null;
     for (const r of pool) {
       if (r.t <= t + 0.005) best = r;
     }
-    return best ?? pool[0] ?? TIMED_RELEASES[0];
+    return best ?? pool[0] ?? base[0];
   };
 
   const syncButtons = () => {
@@ -336,7 +338,7 @@ export function createHelixUi(
   const renderLegend = () => {
     const chartLens = effectiveChartLens();
     const isCostLens = chartLens === 'cost';
-    const activeRels = LAB_ORDER.map((id) => labActiveReleaseAt(id, state.t));
+    const activeRels = LAB_ORDER.map((id) => labActiveReleaseAt(id, state.t, chartLens));
     const activeFlags = activeRels
       .map((rel) => (!rel ? '0' : isCostLens && costPerIndex(rel) === null ? 'u' : '1'))
       .join('');
@@ -608,7 +610,7 @@ export function createHelixUi(
     };
 
     const topDots: Array<{ rel: TimedRelease; y: number; isSel: boolean; isHov: boolean }> = [];
-    for (const rel of TIMED_RELEASES) {
+    for (const rel of releasesForLens(chartLens)) {
       if (state.soloLab && rel.lab !== state.soloLab) continue;
       const y = yForRelease(rel, ch);
       if (y === null) continue;
@@ -660,13 +662,13 @@ export function createHelixUi(
   };
 
   const syncHeader = () => {
-    const pool = state.soloLab
-      ? TIMED_RELEASES.filter((r) => r.lab === state.soloLab)
-      : TIMED_RELEASES;
+    const chartLens = effectiveChartLens();
+    const basePool = releasesForLens(chartLens);
+    const pool = state.soloLab ? basePool.filter((r) => r.lab === state.soloLab) : basePool;
     const selectedRel = state.selectedId ? pool.find((r) => r.id === state.selectedId) ?? null : null;
     const refRel = selectedRel ?? nearestReleaseFor(state.t, state.soloLab);
     const idx = Math.max(0, pool.findIndex((r) => r.id === refRel.id));
-    const activeAtT = activeReleasesAt(state.t);
+    const activeAtT = activeReleasesAt(state.t, chartLens);
     const activeCount = activeAtT.length;
     const atStart = idx <= 0;
     const atEnd = idx >= pool.length - 1;
@@ -712,7 +714,7 @@ export function createHelixUi(
     const ch = rect.height - PAD_T - PAD_B;
     let best: { rel: TimedRelease; x: number; y: number } | null = null;
     let bestD = 16;
-    for (const rel of TIMED_RELEASES) {
+    for (const rel of releasesForLens(effectiveChartLens())) {
       if (state.soloLab && rel.lab !== state.soloLab) continue;
       const ly = yForRelease(rel, ch);
       if (ly === null) continue;

@@ -23,6 +23,7 @@ import {
   isCommercialLab,
   labFirstReleaseT,
   orgMeta,
+  releasesForLens,
   smoothFrontierAt,
   type LabId,
   type TimedRelease,
@@ -730,9 +731,9 @@ export function createHelixLayer(
     fullLabs.set(id, { tube, mat, sprite, firstT, startSeg });
   }
 
-  // 4) Glowing clickable milestone beacons + selection halo ring
+  // 4) Glowing clickable milestone beacons + selection halo ring (Intelligence trajectory only)
   const beaconGeo = new THREE.SphereGeometry(1.75, 14, 14);
-  const beacons = TIMED_RELEASES.map((release) => {
+  const beacons = releasesForLens('intelligence').map((release) => {
     const meta = orgMeta(release.lab);
     const baseColor = new THREE.Color(meta.color);
     if (release.landmark) {
@@ -803,7 +804,7 @@ export function createHelixLayer(
   ): Map<LabId, { release: TimedRelease; targetR: number }> {
     const key = `${state.t.toFixed(4)}|${state.lens}`;
     if (key === cachedTargetsKey) return cachedTargets;
-    const active = activeReleasesAt(state.t);
+    const active = activeReleasesAt(state.t, state.lens);
     const map = new Map<LabId, { release: TimedRelease; targetR: number }>();
     if (!active.length) {
       cachedTargetsKey = key;

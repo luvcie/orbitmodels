@@ -151,7 +151,7 @@ check('Grok observation satellite + @Grok is this true? visible', s.labels.some(
 check('Qwen Asteroid Belt label visible', s.labels.some((l) => l.visible && l.text === 'Qwen Asteroid Belt'));
 check(
   'all 7 Qwen model sizes visible',
-  ['0.5B', '7B', '32B', '72B', '110B', '235B', '397B'].every((t) => s.qwenTags.some((q) => q.visible && q.label === t)),
+  ['0.5B', '7B', '27B', '32B', '72B', '235B', '397B'].every((t) => s.qwenTags.some((q) => q.visible && q.label === t)),
   s.qwenTags.map((q) => q.label).join(', '),
 );
 check('You are here red pin starts docked bottom-right', s.pinText === 'You are here' && s.pinRect.right > s.w - 180 && s.pinRect.bottom > s.h - 60, `pos ${fmt(s.pinRect.left, 0)},${fmt(s.pinRect.top, 0)}`);
@@ -513,6 +513,9 @@ const costLens = await hPage.evaluate(() => {
     readout: document.getElementById('helix-readout')?.textContent?.trim() ?? '',
     mistralR: byLab.mistral?.radius ?? 999,
     gptR: byLab.openai?.radius ?? 0,
+    metaModel: byLab.meta?.release.model ?? '',
+    metaMetric: byLab.meta?.metricText ?? '',
+    metaR: byLab.meta?.radius ?? 999,
     mistralMetric: byLab.mistral?.metricText ?? '',
     gptMetric: byLab.openai?.metricText ?? '',
     visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
@@ -521,15 +524,18 @@ const costLens = await hPage.evaluate(() => {
   };
 });
 check(
-  'Cost / Intelligence lens brings Mistral 5 Flash much closer to core than GPT-6.3 Astra',
+  'Cost / Intelligence lens shows all 11 priced labs including Meta Muse Glimmer 1.5 and brings Mistral 5 Flash much closer to core than GPT-6.3 Astra',
   costLens.lens === 'cost' &&
     costLens.mistralR < costLens.gptR - 40 &&
+    costLens.metaModel === 'Muse Glimmer 1.5' &&
+    costLens.metaMetric.includes('$0.017') &&
+    costLens.metaR < costLens.gptR - 30 &&
     costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (best value)') &&
-    costLens.readout.includes('10 priced') &&
+    costLens.readout.includes('11 priced') &&
     costLens.readout.includes('vs GPT-4') &&
     costLens.mistralMetric.includes('/ pt') &&
-    costLens.visibleLabels === 10,
-  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
+    costLens.visibleLabels === 11,
+  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) meta=${costLens.metaModel} (${costLens.metaMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
