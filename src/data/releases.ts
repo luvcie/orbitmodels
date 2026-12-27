@@ -982,6 +982,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
+    id: 'mistral-5-nano',
+    date: '2026-12-17',
+    lab: 'mistral',
+    model: 'Mistral 5 Nano',
+    index: 34,
+    indexBasis: 'AA v5.1',
+    openWeights: true,
+    params: '95.2B / 6.7B active MoE',
+    compute: '1M ctx, single H100 MoE',
+    pricePerM: '$0.10 / $0.30',
+    blendedPricePerM: 0.15,
+    lensOnly: 'cost',
+    summary: 'Ultra-efficient 95B/6.7B-active Nemotron Coalition MoE scoring 34 on AA v5.1 at $0.10/$0.30 per 1M tokens, setting the open-weight value frontier.',
+    sources: [
+      { label: 'Mistral Announcement', url: 'https://mistral.ai/news/mistral-5' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/mistral-5-0-nano' },
+    ],
+  },
+  {
     id: 'muse-glimmer-1-5',
     date: '2026-12-18',
     lab: 'meta',
@@ -1280,7 +1300,16 @@ export function labActiveReleaseAt(
     for (const r of list) {
       if (r.t <= t + 0.002) {
         latestAny = r;
-        if (r.blendedPricePerM !== null) latestPriced = r;
+        if (r.blendedPricePerM !== null) {
+          if (
+            !latestPriced ||
+            r.t > latestPriced.t + 1e-6 ||
+            (Math.abs(r.t - latestPriced.t) <= 1e-6 &&
+              (costPerIndex(r) ?? Infinity) < (costPerIndex(latestPriced) ?? Infinity))
+          ) {
+            latestPriced = r;
+          }
+        }
       } else {
         break;
       }

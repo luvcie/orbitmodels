@@ -180,7 +180,7 @@ export function createHelixUi(
   const PAD_B = 18;
   const SCORE_MIN = 0;
   const SCORE_SPAN = 68;
-  const LOG_COST_MIN = -2.32;
+  const LOG_COST_MIN = -2.55;
   const LOG_COST_MAX = 0.62;
   const LOG_COST_SPAN = LOG_COST_MAX - LOG_COST_MIN;
 

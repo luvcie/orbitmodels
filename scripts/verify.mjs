@@ -511,6 +511,7 @@ const costLens = await hPage.evaluate(() => {
     lens: window.__orbit.scene.helixState().lens,
     subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
     readout: document.getElementById('helix-readout')?.textContent?.trim() ?? '',
+    mistralModel: byLab.mistral?.release.model ?? '',
     mistralR: byLab.mistral?.radius ?? 999,
     gptR: byLab.openai?.radius ?? 0,
     metaModel: byLab.meta?.release.model ?? '',
@@ -524,8 +525,10 @@ const costLens = await hPage.evaluate(() => {
   };
 });
 check(
-  'Cost / Intelligence lens shows all 11 priced labs including Meta Muse Glimmer 1.5 and brings Mistral 5 Flash much closer to core than GPT-6.3 Astra',
+  'Cost / Intelligence lens shows all 11 priced labs including Mistral 5 Nano and Meta Muse Glimmer 1.5',
   costLens.lens === 'cost' &&
+    costLens.mistralModel === 'Mistral 5 Nano' &&
+    costLens.mistralMetric.includes('$0.004') &&
     costLens.mistralR < costLens.gptR - 40 &&
     costLens.metaModel === 'Muse Glimmer 1.5' &&
     costLens.metaMetric.includes('$0.017') &&
@@ -533,9 +536,8 @@ check(
     costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (best value)') &&
     costLens.readout.includes('11 priced') &&
     costLens.readout.includes('vs GPT-4') &&
-    costLens.mistralMetric.includes('/ pt') &&
     costLens.visibleLabels === 11,
-  `mistralR=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) meta=${costLens.metaModel} (${costLens.metaMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
+  `mistral=${costLens.mistralModel} R=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) meta=${costLens.metaModel} (${costLens.metaMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
