@@ -56,6 +56,7 @@ export interface HelixState {
 }
 
 export interface ActiveHelixModel {
+  slotKey: string;
   lab: LabId;
   release: TimedRelease;
   pos: Vec3;
@@ -472,6 +473,7 @@ export function createHelixLayer(
   presentGroup.add(sunWake.mesh, sunForwardRay.mesh);
 
   interface PresentLabEntry {
+    slotKey: string;
     id: LabId;
     slot: number;
     orbit: OrbitalElements;
@@ -491,10 +493,14 @@ export function createHelixLayer(
     pos: Vec3;
   }
 
-  const presentLabs = new Map<LabId, PresentLabEntry>();
-  LAB_ORDER.forEach((id, slot) => {
+  const presentLabs = new Map<string, PresentLabEntry>();
+  const createPresentEntry = (
+    slotKey: string,
+    id: LabId,
+    slot: number,
+    orbit: OrbitalElements,
+  ): PresentLabEntry => {
     const lab = LABS[id];
-    const orbit = LAB_ORBITS[id];
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: textures[lab.icon],
@@ -527,7 +533,8 @@ export function createHelixLayer(
     orbitLine.visible = false;
     presentGroup.add(orbitLine);
 
-    presentLabs.set(id, {
+    const entry: PresentLabEntry = {
+      slotKey,
       id,
       slot,
       orbit,
@@ -545,7 +552,13 @@ export function createHelixLayer(
       targetR: INNER_R + slot * 8,
       wasActive: false,
       pos: { x: SUN_X, y: SUN_Y, z: SUN_Z },
-    });
+    };
+    presentLabs.set(slotKey, entry);
+    return entry;
+  };
+
+  LAB_ORDER.forEach((id, slot) => {
+    createPresentEntry(id, id, slot, LAB_ORBITS[id]);
   });
 
   const selRingMat = new THREE.MeshBasicMaterial({
@@ -797,20 +810,22 @@ export function createHelixLayer(
   const tmpPt: Vec3 = { x: 0, y: 0, z: 0 };
   let lastActiveCache: ActiveHelixModel[] = [];
   let cachedTargetsKey = '';
-  let cachedTargets = new Map<LabId, { release: TimedRelease; targetR: number }>();
+  let cachedTargets = new Map<string, { lab: LabId; release: TimedRelease; targetR: number }>();
 
   function computePresentTargets(
     state: HelixState,
-  ): Map<LabId, { release: TimedRelease; targetR: number }> {
+  ): Map<string, { lab: LabId; release: TimedRelease; targetR: number }> {
     const key = `${state.t.toFixed(4)}|${state.lens}`;
     if (key === cachedTargetsKey) return cachedTargets;
     const active = activeReleasesAt(state.t, state.lens);
-    const map = new Map<LabId, { release: TimedRelease; targetR: number }>();
+    const map = new Map<string, { lab: LabId; release: TimedRelease; targetR: number }>();
     if (!active.length) {
       cachedTargetsKey = key;
       cachedTargets = map;
       return map;
     }
+
+    const slotKeyFor = (lab: LabId, releaseId: string) => (map.has(lab) ? `${lab}:${releaseId}` : lab);
 
     if (state.lens === 'intelligence') {
       let topIdx = -Infinity;
@@ -821,7 +836,7 @@ export function createHelixLayer(
         if (!isCommercialLab(r.lab)) continue;
         const gap = Math.max(0, topIdx - r.index);
         const targetR = Math.min(MAX_R, INNER_R + gap * 2.45);
-        map.set(r.lab, { release: r, targetR });
+        map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
       }
     } else {
       // Skip academic papers with null blendedPricePerM in Cost / Intelligence lens
@@ -841,7 +856,7 @@ export function createHelixLayer(
         if (!isCommercialLab(r.lab)) continue;
         const logRatio = Math.max(0, Math.log10(costPerIndex(r)! / floor));
         const targetR = Math.min(MAX_R, INNER_R + logRatio * 48);
-        map.set(r.lab, { release: r, targetR });
+        map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
       }
     }
     cachedTargetsKey = key;
@@ -957,9 +972,22 @@ export function createHelixLayer(
       const nextActive: ActiveHelixModel[] = [];
       let selectedEntry: PresentLabEntry | null = null;
 
-      for (const id of LAB_ORDER) {
-        const entry = presentLabs.get(id)!;
-        const info = targets.get(id);
+      // Ensure any co-orbiting sibling slot (e.g. Mistral 5 Flash alongside Mistral 5 Nano in Cost lens) exists
+      for (const [slotKey, info] of targets) {
+        if (!presentLabs.has(slotKey)) {
+          const base = LAB_ORBITS[info.lab];
+          createPresentEntry(slotKey, info.lab, presentLabs.size, {
+            ...base,
+            phase0: base.phase0 + 2.25,
+            inc: -base.inc,
+            node: base.node + 1.8,
+          });
+        }
+      }
+
+      for (const [slotKey, entry] of presentLabs) {
+        const id = entry.id;
+        const info = targets.get(slotKey);
         if (!info) {
           entry.wasActive = false;
           entry.sprite.visible = false;
@@ -1047,6 +1075,7 @@ export function createHelixLayer(
             : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
 
         nextActive.push({
+          slotKey,
           lab: id,
           release: info.release,
           pos: { x: entry.pos.x, y: entry.pos.y, z: entry.pos.z },

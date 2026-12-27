@@ -1327,12 +1327,23 @@ export function labActiveReleaseAt(
   return latest;
 }
 
-/** All commercial labs that existed on or before date `t`, paired with their active release for `lens`. */
+/**
+ * All active commercial-lab models on or before date `t` for `lens`.
+ * In `cost` lens, if a lab has both a priced `lensOnly: 'cost'` efficiency model
+ * (e.g. Mistral 5 Nano) and a priced flagship (e.g. Mistral 5 Flash), both orbit together.
+ */
 export function activeReleasesAt(t: number, lens: ReleaseLens = 'intelligence'): TimedRelease[] {
   const out: TimedRelease[] = [];
   for (const lab of LAB_ORDER) {
-    const rel = labActiveReleaseAt(lab, t, lens);
-    if (rel) out.push(rel);
+    const primary = labActiveReleaseAt(lab, t, lens);
+    if (!primary) continue;
+    out.push(primary);
+    if (lens === 'cost' && primary.lensOnly === 'cost') {
+      const flagship = labActiveReleaseAt(lab, t, 'intelligence');
+      if (flagship && flagship.id !== primary.id && flagship.blendedPricePerM !== null) {
+        out.push(flagship);
+      }
+    }
   }
   return out;
 }

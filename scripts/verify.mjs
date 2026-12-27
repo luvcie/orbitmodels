@@ -506,38 +506,38 @@ await hPage.click('[data-lens="cost"]');
 await hPage.waitForTimeout(750);
 const costLens = await hPage.evaluate(() => {
   const active = window.__orbit.scene.helixActiveModels();
-  const byLab = Object.fromEntries(active.map((m) => [m.lab, m]));
+  const byModel = Object.fromEntries(active.map((m) => [m.release.model, m]));
   return {
     lens: window.__orbit.scene.helixState().lens,
     subtitle: document.getElementById('helix-subtitle')?.textContent?.trim() ?? '',
     readout: document.getElementById('helix-readout')?.textContent?.trim() ?? '',
-    mistralModel: byLab.mistral?.release.model ?? '',
-    mistralR: byLab.mistral?.radius ?? 999,
-    gptR: byLab.openai?.radius ?? 0,
-    metaModel: byLab.meta?.release.model ?? '',
-    metaMetric: byLab.meta?.metricText ?? '',
-    metaR: byLab.meta?.radius ?? 999,
-    mistralMetric: byLab.mistral?.metricText ?? '',
-    gptMetric: byLab.openai?.metricText ?? '',
+    nanoR: byModel['Mistral 5 Nano']?.radius ?? 999,
+    nanoMetric: byModel['Mistral 5 Nano']?.metricText ?? '',
+    flashR: byModel['Mistral 5 Flash']?.radius ?? 999,
+    flashMetric: byModel['Mistral 5 Flash']?.metricText ?? '',
+    gptR: byModel['GPT-6.3 Astra']?.radius ?? 0,
+    gptMetric: byModel['GPT-6.3 Astra']?.metricText ?? '',
+    metaR: byModel['Muse Glimmer 1.5']?.radius ?? 999,
+    metaMetric: byModel['Muse Glimmer 1.5']?.metricText ?? '',
     visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
       (el) => parseFloat(el.style.opacity || '0') > 0.5,
     ).length,
   };
 });
 check(
-  'Cost / Intelligence lens shows all 11 priced labs including Mistral 5 Nano and Meta Muse Glimmer 1.5',
+  'Cost / Intelligence lens shows all 12 priced models including both Mistral 5 Nano and Mistral 5 Flash plus Meta Muse Glimmer 1.5',
   costLens.lens === 'cost' &&
-    costLens.mistralModel === 'Mistral 5 Nano' &&
-    costLens.mistralMetric.includes('$0.004') &&
-    costLens.mistralR < costLens.gptR - 40 &&
-    costLens.metaModel === 'Muse Glimmer 1.5' &&
+    costLens.nanoMetric.includes('$0.004') &&
+    costLens.flashMetric.includes('$0.008') &&
+    costLens.nanoR < costLens.flashR &&
+    costLens.flashR < costLens.gptR - 40 &&
     costLens.metaMetric.includes('$0.017') &&
     costLens.metaR < costLens.gptR - 30 &&
     costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (best value)') &&
-    costLens.readout.includes('11 priced') &&
+    costLens.readout.includes('12 priced') &&
     costLens.readout.includes('vs GPT-4') &&
-    costLens.visibleLabels === 11,
-  `mistral=${costLens.mistralModel} R=${fmt(costLens.mistralR, 1)} (${costLens.mistralMetric}) meta=${costLens.metaModel} (${costLens.metaMetric}) vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
+    costLens.visibleLabels === 12,
+  `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 

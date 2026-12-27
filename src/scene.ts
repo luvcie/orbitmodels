@@ -1544,39 +1544,40 @@ export function createScene(
   };
   document.fonts?.ready.then(invalidateCycleLabelMetrics);
 
-  // 3D-anchored active model labels (Helix mode: one reusable button per lab, clickable)
+  // 3D-anchored active model labels (Helix mode: reusable button per active orbital slot, clickable)
   const labPriority = new Map<LabId, number>(LAB_ORDER.map((lab, idx) => [lab, idx]));
   let wasHelix = false;
-  const helixModelEls = new Map<
-    LabId,
-    {
-      el: HTMLButtonElement;
-      nameEl: HTMLSpanElement;
-      metricEl: HTMLSpanElement;
-      release: TimedRelease | null;
-      lastKey: string;
-      baseW: number;
-      baseH: number;
-      offX: number;
-      offY: number;
-      hasPos: boolean;
-    }
-  >();
-  for (const lab of LAB_ORDER) {
+  type HelixModelElEntry = {
+    el: HTMLButtonElement;
+    nameEl: HTMLSpanElement;
+    metricEl: HTMLSpanElement;
+    release: TimedRelease | null;
+    lastKey: string;
+    baseW: number;
+    baseH: number;
+    offX: number;
+    offY: number;
+    hasPos: boolean;
+  };
+  const helixModelEls = new Map<string, HelixModelElEntry>();
+  const ensureHelixModelEl = (slotKey: string, lab: LabId): HelixModelElEntry => {
+    const existing = helixModelEls.get(slotKey);
+    if (existing) return existing;
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'label-helix-model';
     el.dataset.lab = lab;
+    el.dataset.slot = slotKey;
     const nameEl = document.createElement('span');
     nameEl.className = 'hm-name';
     const metricEl = document.createElement('span');
     metricEl.className = 'hm-metric';
     el.append(nameEl, metricEl);
-    const entry = {
+    const entry: HelixModelElEntry = {
       el,
       nameEl,
       metricEl,
-      release: null as TimedRelease | null,
+      release: null,
       lastKey: '',
       baseW: 0,
       baseH: 0,
@@ -1589,7 +1590,11 @@ export function createScene(
       if (entry.release) hooks.onHelixSelect?.(entry.release);
     });
     labelLayer.appendChild(el);
-    helixModelEls.set(lab, entry);
+    helixModelEls.set(slotKey, entry);
+    return entry;
+  };
+  for (const lab of LAB_ORDER) {
+    ensureHelixModelEl(lab, lab);
   }
 
   // Whisper-clean 3D-anchored label right under the golden Frontier Core (Helix mode only)
@@ -1965,7 +1970,7 @@ export function createScene(
         measureHelixChrome();
       }
       const activeModels = helixLayer.activeModels(helixState);
-      const seenLabs = new Set<LabId>();
+      const seenLabs = new Set<string>();
       const dockCollapsed = cachedDockCollapsed;
       const dockTop = cachedDockTop;
       const toolbarBottom = cachedToolbarBottom;
@@ -2267,9 +2272,8 @@ export function createScene(
       const resolved: ResolvedLabel[] = [];
 
       for (const { m, proj } of projectedModels) {
-        const entry = helixModelEls.get(m.lab);
-        if (!entry) continue;
-        seenLabs.add(m.lab);
+        const entry = ensureHelixModelEl(m.slotKey, m.lab);
+        seenLabs.add(m.slotKey);
         entry.release = m.release;
         const displayName =
           narrow && m.release.shortLabel
