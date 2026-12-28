@@ -1041,11 +1041,9 @@ button {
   transition: opacity 0.18s ease, color 0.15s ease, border-color 0.15s ease, visibility 0.18s ease;
 }
 
-.reopen-short {
-  display: none;
-}
-
-.dock-hide-short {
+.reopen-short,
+.dock-hide-short,
+.lens-short {
   display: none;
 }
 
@@ -1774,19 +1772,15 @@ button {
     padding: 2px 0 3px;
   }
 
-  .reopen-full {
+  .reopen-full,
+  .dock-hide-full,
+  .lens-full {
     display: none;
   }
 
-  .reopen-short {
-    display: inline;
-  }
-
-  .dock-hide-full {
-    display: none;
-  }
-
-  .dock-hide-short {
+  .reopen-short,
+  .dock-hide-short,
+  .lens-short {
     display: inline;
   }
 

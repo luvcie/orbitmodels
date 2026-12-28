@@ -4,7 +4,7 @@
 
 An interactive 3D space observatory of the AI model race with two complementary
 views: the viral **Cycle** hype-cycle meme orrery and a **2012-2026 Helix**
-historical time machine across **12 frontier labs** and **44 source-cited
+historical time machine across **12 frontier labs** and **48 source-cited
 milestones**.
 
 Built with Bun, Vite 8, TypeScript, and Three.js. Every starfield, orbital
@@ -41,7 +41,7 @@ A faithful 3D orbital realization of the three-cycle AI model race diagram:
 Press `H` or click **Helix** in the top-right switcher to enter a chronological
 3D observatory spanning AlexNet (2012) through late 2026 across **12 commercial
 frontier labs** (OpenAI, Anthropic, Google DeepMind, Meta AI, DeepSeek, Alibaba
-Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
+Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI, NVIDIA) plus academic
 **Foundations** milestones:
 
 - **Present vs. Full Helix Views:**
@@ -50,12 +50,16 @@ Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
     means closer to the leading score.
   - **Full Helix** lifts the entire 2012-2026 history into a 3D corkscrew
     trajectory so you can orbit the vertical ascent of each lab over time.
-- **Intelligence vs. Cost / Intelligence Lenses:**
+- **Intelligence, Cost / Intelligence, and Open Weights Lenses:**
   - **Intelligence** orders labs by capability score on the Intelligence Index.
   - **Cost / Intelligence** re-orbits models by dollars per intelligence point
-    using 3:1 blended API pricing, exposing how open-weights and efficiency
-    releases compress frontier inference cost.
-- **Timeline Scrubber & Frontier Chart:** Scrub continuously across 44
+    using 3:1 blended API pricing (`$/1M`) or verified Artificial Analysis task
+    cost (`$/task`), exposing how open-weights and efficiency releases compress
+    frontier inference cost.
+  - **Open Weights** hides closed cloud models and ranks disclosed open-weight
+    releases by parameters per Intelligence point (`B/pt`), with a `Total`
+    (VRAM footprint) vs. `Active` (sparse MoE compute) toggle.
+- **Timeline Scrubber & Frontier Chart:** Scrub continuously across 48
   milestones, hit Play (`1x` / speed toggle) to watch labs enter and leapfrog,
   compare the overall frontier curve against the open-weights frontier curve,
   and click any lab pill to inspect or solo its trajectory.
@@ -67,7 +71,7 @@ Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
 
 ## Methodology & Data Sources
 
-All 44 milestones live in [`src/data/releases.ts`](src/data/releases.ts):
+All 48 milestones live in [`src/data/releases.ts`](src/data/releases.ts):
 
 - **Capability Scale:** Scores are aligned to the **Artificial Analysis
   Intelligence Index v5.1** scale. Contemporary benchmarked releases are tagged

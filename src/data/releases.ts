@@ -84,8 +84,12 @@ export interface ReleaseEntry {
   blendedPricePerM: number | null;
   /** Weighted average USD per Artificial Analysis Intelligence Index v5.1 task (includes thinking tokens). */
   costPerTaskUsd?: number | null;
-  /** Optional restriction so efficiency/value models appear in Cost / Intelligence without displacing a lab's Intelligence flagship. */
-  lensOnly?: 'cost';
+  /** Published total parameter count in billions (open-weights models from 2023+ era). */
+  totalParamsB?: number | null;
+  /** Published active parameter count per token in billions (equals totalParamsB for dense models). */
+  activeParamsB?: number | null;
+  /** Optional restriction so efficiency/compact models appear only in Cost/Open lenses without displacing a lab's Intelligence flagship. */
+  lensOnly?: 'cost' | 'open';
   summary: string;
   sources: readonly SourceLink[];
 }
@@ -463,6 +467,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '7B-65B Dense',
+    totalParamsB: 65,
+    activeParamsB: 65,
     compute: '1.4T tokens (2048 A100)',
     pricePerM: 'Open Weights (Research)',
     blendedPricePerM: null,
@@ -520,6 +526,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '46.7B / 12.9B active MoE',
+    totalParamsB: 46.7,
+    activeParamsB: 12.9,
     compute: 'Apache 2.0 Sparse MoE',
     pricePerM: '$0.24 / $0.24 (Open)',
     blendedPricePerM: 0.24,
@@ -578,6 +586,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '340B Dense',
+    totalParamsB: 340,
+    activeParamsB: 340,
     compute: '9T tokens (6144 H100)',
     pricePerM: '$4.20 / $4.20 (NIM)',
     blendedPricePerM: 4.2,
@@ -598,6 +608,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '405B Dense (128K)',
+    totalParamsB: 405,
+    activeParamsB: 405,
     compute: '~3.8e25 FLOP (16k H100)',
     pricePerM: '$2.75 / $2.75 (Hosted)',
     blendedPricePerM: 2.75,
@@ -637,6 +649,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '671B / 37B active MoE',
+    totalParamsB: 671,
+    activeParamsB: 37,
     compute: '2.788M H800 hrs (FP8)',
     pricePerM: '$0.27 / $1.10',
     blendedPricePerM: 0.48,
@@ -657,6 +671,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '671B / 37B active MoE',
+    totalParamsB: 671,
+    activeParamsB: 37,
     compute: 'GRPO RL on V3 base',
     pricePerM: '$0.55 / $2.19',
     blendedPricePerM: 0.96,
@@ -700,6 +716,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '235B / 22B active MoE',
+    totalParamsB: 235,
+    activeParamsB: 22,
     compute: '36T pretraining tokens',
     pricePerM: '$0.22 / $1.10 (Hosted, Apache 2.0)',
     blendedPricePerM: 0.44,
@@ -737,6 +755,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '456B / 45.9B active MoE',
+    totalParamsB: 456,
+    activeParamsB: 45.9,
     compute: '1M ctx Lightning Attn',
     pricePerM: '$0.40 / $2.20',
     blendedPricePerM: 0.85,
@@ -773,6 +793,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '1.04T / 32B active MoE',
+    totalParamsB: 1040,
+    activeParamsB: 32,
     compute: '15.5T tokens (MuonClip)',
     pricePerM: '$0.60 / $2.50',
     blendedPricePerM: 1.08,
@@ -811,6 +833,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '744B / 40B active MoE',
+    totalParamsB: 744,
+    activeParamsB: 40,
     compute: '28.5T tokens',
     pricePerM: '$0.50 / $1.80 (Hosted, MIT)',
     blendedPricePerM: 0.83,
@@ -830,6 +854,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '397B / 17B active MoE',
+    totalParamsB: 397,
+    activeParamsB: 17,
     compute: 'Gated DeltaNet + MoE',
     pricePerM: '$0.30 / $1.20 (Hosted, Open)',
     blendedPricePerM: 0.53,
@@ -837,6 +863,50 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Hugging Face', url: 'https://huggingface.co/Qwen/Qwen3.5-397B-A17B' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen3-5-397b-a17b' },
+    ],
+  },
+  {
+    id: 'gemma-4-31b',
+    date: '2026-04-02',
+    lab: 'google',
+    model: 'Gemma 4 31B',
+    shortLabel: 'Gemma 4 31B',
+    index: 27,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '31B Dense (Open)',
+    totalParamsB: 31,
+    activeParamsB: 31,
+    compute: 'Single 24GB GPU / Mac',
+    pricePerM: 'Open Weights (Local)',
+    blendedPricePerM: null,
+    lensOnly: 'open',
+    summary: 'Google open-weights 31B dense flagship bringing strong multimodal reasoning and local coding to consumer hardware.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/google/gemma-4-31b-it' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/gemma-4-31b' },
+    ],
+  },
+  {
+    id: 'qwen3-6-27b',
+    date: '2026-04-21',
+    lab: 'qwen',
+    model: 'Qwen3.6-27B',
+    shortLabel: 'Qwen3.6-27B',
+    index: 33,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '27B Dense (Apache 2.0)',
+    totalParamsB: 27,
+    activeParamsB: 27,
+    compute: 'Single 24GB GPU (262K-1M ctx)',
+    pricePerM: 'Open Weights (Apache 2.0)',
+    blendedPricePerM: null,
+    lensOnly: 'open',
+    summary: 'Dense 27B multimodal breakthrough outperforming the 397B MoE on agentic coding (SWE-bench) at ~15x fewer total parameters.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/Qwen/Qwen3.6-27B' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen3-6-27b' },
     ],
   },
   {
@@ -850,6 +920,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'Normalized est.',
     openWeights: true,
     params: '550B / 55B active MoE',
+    totalParamsB: 550,
+    activeParamsB: 55,
     compute: '1M ctx, Mamba-2 + LatentMoE',
     pricePerM: '$0.60 / $2.40 (Hosted)',
     blendedPricePerM: 1.05,
@@ -857,6 +929,28 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Hugging Face', url: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/nvidia-nemotron-3-ultra' },
+    ],
+  },
+  {
+    id: 'nemotron-3-5-lightning',
+    date: '2026-08-11',
+    lab: 'nvidia',
+    model: 'Nemotron 3.5 Lightning',
+    shortLabel: 'Nemotron 3.5',
+    index: 24,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '30B / 3B active MoE',
+    totalParamsB: 30,
+    activeParamsB: 3,
+    compute: '1M ctx, Mamba-2 + MoE (Single GPU)',
+    pricePerM: '$0.06 / $0.20',
+    blendedPricePerM: 0.095,
+    lensOnly: 'cost',
+    summary: 'Ultra-fast 30B/3B-active open-weight Mamba-Transformer MoE (OpenMDW 1.1) delivering high-throughput agent execution at $0.004/pt.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/nvidia-nemotron-3-5-lightning' },
     ],
   },
   {
@@ -907,6 +1001,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '2.8T / 104B active MoE',
+    totalParamsB: 2800,
+    activeParamsB: 104,
     compute: '3T-class MoE (1M ctx)',
     pricePerM: '$2.00 / $10.00',
     blendedPricePerM: 4.0,
@@ -1015,6 +1111,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '552B / 8-16B active MoE',
+    totalParamsB: 552,
+    activeParamsB: 12,
     compute: '1M ctx, MIT open weights',
     pricePerM: '$0.30 / $1.20 (peak)',
     blendedPricePerM: 0.53,
@@ -1034,6 +1132,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '422.1B / 24.1B active',
+    totalParamsB: 422.1,
+    activeParamsB: 24.1,
     compute: 'Nemotron Coalition MoE',
     pricePerM: '$0.21 / $0.60',
     blendedPricePerM: 0.31,
@@ -1054,6 +1154,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '95.2B / 6.7B active MoE',
+    totalParamsB: 95.2,
+    activeParamsB: 6.7,
     compute: '1M ctx, single H100 MoE',
     pricePerM: '$0.10 / $0.30',
     blendedPricePerM: 0.15,
@@ -1076,6 +1178,8 @@ export const RELEASES: readonly ReleaseEntry[] = [
     indexBasis: 'AA v5.1',
     openWeights: true,
     params: '30B Dense (1M, Apache 2.0)',
+    totalParamsB: 30,
+    activeParamsB: 30,
     compute: 'Local / Consumer GPU',
     pricePerM: '$0.30 / $1.20',
     blendedPricePerM: 0.53,
@@ -1123,6 +1227,27 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Anthropic Post', url: 'https://www.anthropic.com/news/claude-opus-5-6' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/claude-opus-5-6' },
+    ],
+  },
+  {
+    id: 'dory-2-0-4b',
+    date: '2026-12-22',
+    lab: 'nvidia',
+    model: 'Dory 2.0 (4B)',
+    shortLabel: 'Dory 2.0 4B',
+    index: 22,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '4B Looped (1-4x depth, 256K)',
+    totalParamsB: 4,
+    activeParamsB: 4,
+    compute: 'Phone / Laptop (4GB VRAM)',
+    pricePerM: 'Open Weights (OpenMDW 1.1)',
+    blendedPricePerM: null,
+    lensOnly: 'open',
+    summary: 'NVIDIA Nemotron Labs 4B looped transformer (hybrid attention + Gated DeltaProduct) scaling 1-4 runtime loops to hit 94.6% AIME and 65.5% SWE-bench Verified.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16' },
     ],
   },
 ];
@@ -1186,15 +1311,28 @@ export const TIMED_RELEASES: readonly TimedRelease[] = RELEASES.map((r) => ({
   t: dateToT(r.date),
 })).sort((a, b) => a.t - b.t);
 
-export type ReleaseLens = 'intelligence' | 'cost';
+export type ReleaseLens = 'intelligence' | 'cost' | 'open';
+export type ParamBasis = 'total' | 'active';
 
 const INTELLIGENCE_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
-  (r) => r.lensOnly !== 'cost',
+  (r) => r.lensOnly === undefined,
+);
+const COST_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
+  (r) => r.lensOnly !== 'open',
+);
+const OPEN_WEIGHT_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
+  (r) => r.openWeights && r.totalParamsB !== undefined && r.totalParamsB !== null,
 );
 
-/** Releases visible for a given lens: Cost includes efficiency models; Intelligence shows flagships & landmarks. */
+export const DEFAULT_INTELLIGENCE_ID =
+  INTELLIGENCE_RELEASES[INTELLIGENCE_RELEASES.length - 1]?.id ?? TIMED_RELEASES[0].id;
+export const FIRST_OPEN_T = OPEN_WEIGHT_RELEASES[0]?.t ?? 0;
+
+/** Releases visible for a given lens. */
 export function releasesForLens(lens: ReleaseLens = 'intelligence'): readonly TimedRelease[] {
-  return lens === 'cost' ? TIMED_RELEASES : INTELLIGENCE_RELEASES;
+  if (lens === 'cost') return COST_RELEASES;
+  if (lens === 'open') return OPEN_WEIGHT_RELEASES;
+  return INTELLIGENCE_RELEASES;
 }
 
 // Build monotonically rising frontier envelopes (overall & open-weights)
@@ -1286,7 +1424,28 @@ export function formatCostPerPt(v: number | null): string {
   return v >= 0.1 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`;
 }
 
-const PRICED_RELEASES: readonly TimedRelease[] = TIMED_RELEASES.filter(
+export function paramsPerIndex(
+  r: { totalParamsB?: number | null; activeParamsB?: number | null; index: number },
+  basis: ParamBasis = 'total',
+): number | null {
+  const b = basis === 'active' ? (r.activeParamsB ?? r.totalParamsB) : r.totalParamsB;
+  if (b === undefined || b === null) return null;
+  return b / Math.max(1, r.index);
+}
+
+export function formatParamSize(b: number | null | undefined): string {
+  if (b === null || b === undefined) return 'N/A';
+  if (b >= 1000) return `${(b / 1000).toFixed(b % 1000 === 0 ? 0 : 1)}T`;
+  return Number.isInteger(b) ? `${b}B` : `${b.toFixed(1)}B`;
+}
+
+export function formatParamsPerPt(v: number | null): string {
+  if (v === null) return 'N/A';
+  if (v >= 10) return `${v.toFixed(1)} B/pt`;
+  return `${v.toFixed(2)} B/pt`;
+}
+
+const PRICED_RELEASES: readonly TimedRelease[] = COST_RELEASES.filter(
   (r) => r.blendedPricePerM !== null,
 );
 
@@ -1357,19 +1516,46 @@ export function leaderCostPerIndexAt(t: number): number {
   return sampleLogEnvelope(LEADER_COST_ENV, t);
 }
 
+function buildMinParamsEnvelope(
+  items: readonly TimedRelease[],
+  basis: ParamBasis,
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  let best = Infinity;
+  for (const r of items) {
+    const p = paramsPerIndex(r, basis);
+    if (p === null) continue;
+    if (pts.length === 0 || p < best) {
+      best = p;
+      pts.push([r.t, best]);
+    }
+  }
+  if (pts.length && pts[pts.length - 1][0] < 1) pts.push([1, best]);
+  return pts;
+}
+
+const MIN_TOTAL_PARAMS_ENV = buildMinParamsEnvelope(OPEN_WEIGHT_RELEASES, 'total');
+const MIN_ACTIVE_PARAMS_ENV = buildMinParamsEnvelope(OPEN_WEIGHT_RELEASES, 'active');
+
+export function minParamsPerIndexAt(t: number, basis: ParamBasis = 'total'): number {
+  return sampleLogEnvelope(basis === 'active' ? MIN_ACTIVE_PARAMS_ENV : MIN_TOTAL_PARAMS_ENV, t);
+}
+
 export function labFirstRelease(lab: LabId): TimedRelease | null {
   return LAB_RELEASES[lab][0] ?? null;
 }
 
 /**
  * Latest model published by `lab` on or before date `t`, or null if the lab had not launched yet.
- * In `intelligence` lens, skips `lensOnly: 'cost'` efficiency models so a lab's flagship stays in orbit.
- * In `cost` lens, prefers the latest commercially priced model (including efficiency models like Muse Glimmer 1.5).
+ * - `intelligence`: skips efficiency/compact-only models so a lab's flagship stays in orbit.
+ * - `cost`: prefers the latest commercially priced model (breaks same-day ties by lowest $/pt).
+ * - `open`: picks the most parameter-efficient disclosed open-weight model for `paramBasis`.
  */
 export function labActiveReleaseAt(
   lab: LabId,
   t: number,
   lens: ReleaseLens = 'intelligence',
+  paramBasis: ParamBasis = 'total',
 ): TimedRelease | null {
   const list = LAB_RELEASES[lab];
   if (lens === 'cost') {
@@ -1377,6 +1563,7 @@ export function labActiveReleaseAt(
     let latestAny: TimedRelease | null = null;
     for (const r of list) {
       if (r.t <= t + 0.002) {
+        if (r.lensOnly === 'open') continue;
         latestAny = r;
         if (r.blendedPricePerM !== null) {
           if (
@@ -1394,10 +1581,27 @@ export function labActiveReleaseAt(
     }
     return latestPriced ?? latestAny;
   }
+  if (lens === 'open') {
+    let bestOpen: TimedRelease | null = null;
+    let bestRatio = Infinity;
+    for (const r of list) {
+      if (r.t <= t + 0.002) {
+        if (!r.openWeights) continue;
+        const ratio = paramsPerIndex(r, paramBasis);
+        if (ratio !== null && ratio <= bestRatio + 1e-6) {
+          bestRatio = ratio;
+          bestOpen = r;
+        }
+      } else {
+        break;
+      }
+    }
+    return bestOpen;
+  }
   let latest: TimedRelease | null = null;
   for (const r of list) {
     if (r.t <= t + 0.002) {
-      if (r.lensOnly !== 'cost') latest = r;
+      if (r.lensOnly === undefined) latest = r;
     } else {
       break;
     }
@@ -1407,19 +1611,37 @@ export function labActiveReleaseAt(
 
 /**
  * All active commercial-lab models on or before date `t` for `lens`.
- * In `cost` lens, if a lab has both a priced `lensOnly: 'cost'` efficiency model
- * (e.g. Mistral 5 Nano) and a priced flagship (e.g. Mistral 5 Flash), both orbit together.
+ * - `cost`: co-orbits a lab's priced `lensOnly: 'cost'` efficiency model alongside its priced flagship.
+ * - `open`: emits each lab's most compact disclosed open-weight model (by `paramBasis`), plus its
+ *   highest-Intelligence disclosed open-weight flagship when distinct (max 2 per lab).
  */
-export function activeReleasesAt(t: number, lens: ReleaseLens = 'intelligence'): TimedRelease[] {
+export function activeReleasesAt(
+  t: number,
+  lens: ReleaseLens = 'intelligence',
+  paramBasis: ParamBasis = 'total',
+): TimedRelease[] {
   const out: TimedRelease[] = [];
   for (const lab of LAB_ORDER) {
-    const primary = labActiveReleaseAt(lab, t, lens);
+    const primary = labActiveReleaseAt(lab, t, lens, paramBasis);
     if (!primary) continue;
     out.push(primary);
     if (lens === 'cost' && primary.lensOnly === 'cost') {
       const flagship = labActiveReleaseAt(lab, t, 'intelligence');
       if (flagship && flagship.id !== primary.id && flagship.blendedPricePerM !== null) {
         out.push(flagship);
+      }
+    } else if (lens === 'open') {
+      // Also include the lab's highest-Intelligence disclosed open-weight model if distinct
+      let topOpen: TimedRelease | null = null;
+      for (const r of LAB_RELEASES[lab]) {
+        if (r.t > t + 0.002) break;
+        if (!r.openWeights || r.totalParamsB === undefined || r.totalParamsB === null) continue;
+        if (!topOpen || r.index > topOpen.index || (r.index === topOpen.index && r.t > topOpen.t)) {
+          topOpen = r;
+        }
+      }
+      if (topOpen && topOpen.id !== primary.id) {
+        out.push(topOpen);
       }
     }
   }

@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import icons from './generated/icons.json';
 import type { MotionState } from './motion';
 import {
+  DEFAULT_INTELLIGENCE_ID,
   LAB_ORDER,
-  TIMED_RELEASES,
   costPerIndex,
   formatCostPerPt,
+  formatParamsPerPt,
   formatTaskCost,
   frontierIndexAt,
+  paramsPerIndex,
   taskCostPerIndex,
   type LabId,
   type TimedRelease,
@@ -445,10 +447,11 @@ export function createScene(
     }
     const fallbackHelix: HelixState = {
       t: 1,
-      selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
+      selectedId: DEFAULT_INTELLIGENCE_ID,
       soloLab: null,
       lens: 'intelligence',
       costBasis: 'token',
+      paramBasis: 'total',
       view: 'present',
     };
     return {
@@ -812,10 +815,11 @@ export function createScene(
   scene.add(helixLayer.group);
   const helixState: HelixState = {
     t: 1,
-    selectedId: TIMED_RELEASES[TIMED_RELEASES.length - 1].id,
+    selectedId: DEFAULT_INTELLIGENCE_ID,
     soloLab: null,
     lens: 'intelligence',
     costBasis: 'token',
+    paramBasis: 'total',
     view: 'present',
   };
 
@@ -1998,9 +2002,23 @@ export function createScene(
       // Update Frontier Core 3D-anchored label right under the golden solar orb
       const isFullHelix = helixState.view === 'full';
       const isCostCore = !isFullHelix && helixState.lens === 'cost';
+      const isOpenCore = !isFullHelix && helixState.lens === 'open';
       let coreTitleText: string;
       let coreScoreText: string;
-      if (isCostCore && helixState.costBasis === 'task') {
+      if (isOpenCore) {
+        let bestP = Infinity;
+        for (const m of activeModels) {
+          const p = paramsPerIndex(m.release, helixState.paramBasis);
+          if (p !== null && p < bestP) bestP = p;
+        }
+        if (Number.isFinite(bestP)) {
+          coreTitleText = helixState.paramBasis === 'active' ? 'SPARSE KING' : 'COMPACT KING';
+          coreScoreText = formatParamsPerPt(bestP);
+        } else {
+          coreTitleText = 'OPEN WEIGHTS';
+          coreScoreText = '2023+';
+        }
+      } else if (isCostCore && helixState.costBasis === 'task') {
         let bestTaskCost = Infinity;
         let bestTaskRatio = Infinity;
         for (const m of activeModels) {

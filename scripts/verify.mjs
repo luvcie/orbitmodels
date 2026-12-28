@@ -413,8 +413,8 @@ check(
   h1.sources.join(', '),
 );
 check(
-  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 12-lab legend, and 1x speed button',
-  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 12 && h1.speedText === '1x',
+  'Toolbar has Present|Full Helix + Intelligence|Cost|Open Weights toggles, 12-lab legend, and 1x speed button',
+  h1.viewCount === 2 && h1.lensCount === 3 && h1.legendCount === 12 && h1.speedText === '1x',
   `views=${h1.viewCount} lens=${h1.lensCount} labs=${h1.legendCount} speed=${h1.speedText}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/10-helix-present.png` });
@@ -521,13 +521,14 @@ const costLens = await hPage.evaluate(() => {
     metaR: byModel['Muse Glimmer 1.5']?.radius ?? 999,
     metaMetric: byModel['Muse Glimmer 1.5']?.metricText ?? '',
     nvidiaMetric: byModel['Nemotron 3 Ultra']?.metricText ?? '',
+    lightningMetric: byModel['Nemotron 3.5 Lightning']?.metricText ?? '',
     visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
       (el) => parseFloat(el.style.opacity || '0') > 0.5,
     ).length,
   };
 });
 check(
-  'Cost / Intelligence lens shows all 13 priced models including Mistral 5 Nano & Flash, Meta Muse Glimmer 1.5, and NVIDIA Nemotron 3 Ultra',
+  'Cost / Intelligence lens shows all 14 priced models including Mistral 5 Nano & Flash, Meta Muse Glimmer 1.5, and NVIDIA Nemotron 3 Ultra & 3.5 Lightning',
   costLens.lens === 'cost' &&
     costLens.nanoMetric.includes('$0.004') &&
     costLens.flashMetric.includes('$0.008') &&
@@ -536,11 +537,12 @@ check(
     costLens.metaMetric.includes('$0.017') &&
     costLens.metaR < costLens.gptR - 30 &&
     costLens.nvidiaMetric.includes('$0.030') &&
+    costLens.lightningMetric.includes('$0.004') &&
     costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (blended $/1M)') &&
-    costLens.readout.includes('13 priced') &&
+    costLens.readout.includes('14 priced') &&
     costLens.readout.includes('vs GPT-4') &&
-    costLens.visibleLabels === 13,
-  `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} nvidia=${costLens.nvidiaMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
+    costLens.visibleLabels === 14,
+  `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} lightning=${costLens.lightningMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
@@ -588,6 +590,66 @@ check(
 await hPage.screenshot({ path: `${SHOTS}/13b-helix-cost-task.png` });
 await hPage.click('[data-cost-basis="token"]');
 await hPage.waitForTimeout(250);
+
+// 4c) Switch to Open Weights lens (Total vs Active params / Intelligence pt)
+await hPage.click('[data-lens="open"]');
+await hPage.waitForTimeout(750);
+const openTotal = await hPage.evaluate(() => {
+  const active = window.__orbit.scene.helixActiveModels();
+  const byModel = Object.fromEntries(active.map((m) => [m.release.model, m]));
+  return {
+    lens: window.__orbit.scene.helixState().lens,
+    paramBasis: window.__orbit.scene.helixState().paramBasis,
+    core: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
+    readout: document.getElementById('helix-readout')?.textContent?.trim() ?? '',
+    doryR: byModel['Dory 2.0 (4B)']?.radius ?? 999,
+    qwen27R: byModel['Qwen3.6-27B']?.radius ?? 999,
+    glimmerR: byModel['Muse Glimmer 1.5']?.radius ?? 999,
+    kimiR: byModel['Kimi K3.1 Pro']?.radius ?? 0,
+    hasClosed: Boolean(byModel['Claude Opus 5.6'] || byModel['GPT-6.3 Astra']),
+    count: active.length,
+  };
+});
+check(
+  'Open Weights lens (Total) hides closed cloud models and brings compact Dory 2.0 (4B) & Qwen3.6-27B closest to core',
+  openTotal.lens === 'open' &&
+    openTotal.paramBasis === 'total' &&
+    !openTotal.hasClosed &&
+    openTotal.doryR < openTotal.qwen27R &&
+    openTotal.qwen27R < openTotal.kimiR - 40 &&
+    openTotal.core.includes('COMPACT KING') &&
+    openTotal.readout.includes('open models') &&
+    openTotal.count >= 10,
+  `count=${openTotal.count} doryR=${fmt(openTotal.doryR, 1)} qwen27R=${fmt(openTotal.qwen27R, 1)} glimmerR=${fmt(openTotal.glimmerR, 1)} kimiR=${fmt(openTotal.kimiR, 1)} core="${openTotal.core}"`,
+);
+await hPage.screenshot({ path: `${SHOTS}/13c-helix-open-total.png` });
+
+await hPage.click('[data-param-basis="active"]');
+await hPage.waitForTimeout(750);
+const openActive = await hPage.evaluate(() => {
+  const active = window.__orbit.scene.helixActiveModels();
+  const byModel = Object.fromEntries(active.map((m) => [m.release.model, m]));
+  return {
+    paramBasis: window.__orbit.scene.helixState().paramBasis,
+    core: document.querySelector('.label-helix-core')?.textContent?.trim() ?? '',
+    lightningR: byModel['Nemotron 3.5 Lightning']?.radius ?? 999,
+    nanoR: byModel['Mistral 5 Nano']?.radius ?? 999,
+    deepseekR: byModel['DeepSeek-V4.1 Flash']?.radius ?? 999,
+    glimmerR: byModel['Muse Glimmer 1.5']?.radius ?? 0,
+  };
+});
+check(
+  'Open Weights lens (Active) pulls sparse MoEs (Nemotron 3.5 Lightning 3B, Mistral 5 Nano 6.7B, DeepSeek-V4.1 12B) inside dense 30B models',
+  openActive.paramBasis === 'active' &&
+    openActive.core.includes('SPARSE KING') &&
+    openActive.lightningR < openActive.glimmerR - 30 &&
+    openActive.nanoR < openActive.glimmerR - 20 &&
+    openActive.deepseekR < openActive.glimmerR - 15,
+  `lightningR=${fmt(openActive.lightningR, 1)} nanoR=${fmt(openActive.nanoR, 1)} deepseekR=${fmt(openActive.deepseekR, 1)} glimmerR=${fmt(openActive.glimmerR, 1)} core="${openActive.core}"`,
+);
+await hPage.screenshot({ path: `${SHOTS}/13d-helix-open-active.png` });
+await hPage.click('[data-param-basis="total"]');
+await hPage.waitForTimeout(200);
 
 // 5) Cycle playback speed (1x -> 2x -> 4x -> 0.5x -> 1x) & collapse/expand bottom chart
 await hPage.click('[data-lens="intelligence"]');

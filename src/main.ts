@@ -8,22 +8,26 @@ import { createOrbit, type CameraTarget } from './orbit';
 import { createSound, renderOfflineDsp } from './audio';
 import { BODIES, phaseIndex, type BodyId } from './orbitSystem';
 import {
+  DEFAULT_INTELLIGENCE_ID,
   LABS,
   TIMED_RELEASES,
   activeReleasesAt,
   costPerIndex,
   formatCostPerPt,
   formatIsoDate,
+  formatParamSize,
+  formatParamsPerPt,
   formatTaskCost,
   labActiveReleaseAt,
   labFirstRelease,
   orgMeta,
+  paramsPerIndex,
   releasesForLens,
   taskCostPerIndex,
   type LabId,
   type TimedRelease,
 } from './data/releases';
-import type { HelixCostBasis, HelixLens, HelixView } from './helix';
+import type { HelixCostBasis, HelixLens, HelixParamBasis, HelixView } from './helix';
 import { createHelixUi } from './helixUi';
 
 const app = document.getElementById('app')!;
@@ -65,6 +69,7 @@ let railLock = 0;
 let lastPhase = -1;
 let pinnedNow: number | null = null;
 let lastFrameNow = performance.now();
+let autoSwitchedFromId: string | null = null;
 
 // ------------------------------------------------------------ tooltip
 let tipFor: BodyId | 'helix-core' | string | null = null;
@@ -78,7 +83,7 @@ function placeTip(x: number, y: number) {
 
 function setHelixCoreTip(on: boolean) {
   if (!on) {
-    if (tipFor === 'helix-core' || tipFor === 'helix-core-cost') {
+    if (typeof tipFor === 'string' && tipFor.startsWith('helix-core')) {
       tipFor = null;
       app.classList.remove('is-hovering');
       tip.classList.remove('is-visible');
@@ -88,13 +93,29 @@ function setHelixCoreTip(on: boolean) {
   app.classList.add('is-hovering');
   const cur = scene.helixState();
   const isCost = cur.view !== 'full' && cur.lens === 'cost';
-  const key = isCost ? 'helix-core-cost' : 'helix-core';
+  const isOpen = cur.view !== 'full' && cur.lens === 'open';
+  const key = isCost
+    ? `helix-core-cost:${cur.costBasis}`
+    : isOpen
+      ? `helix-core-open:${cur.paramBasis}`
+      : 'helix-core';
   if (tipFor !== key) {
     tipFor = key;
     tip.style.setProperty('--tip-accent', '#f2b35f');
-    tip.innerHTML = isCost
-      ? '<strong>Best Value Core</strong>Lowest cost per Intelligence Index point ($/pt) among active priced models.'
-      : '<strong>Frontier Core</strong>Highest Intelligence Index achieved at this moment, climbing toward AGI &amp; ASI.';
+    if (isCost) {
+      tip.innerHTML =
+        cur.costBasis === 'task'
+          ? '<strong>Best Task Value Core</strong>Lowest USD per AA v5.1 task per Intelligence point among active models.'
+          : '<strong>Best Value Core</strong>Lowest cost per Intelligence Index point ($/pt) among active priced models.';
+    } else if (isOpen) {
+      tip.innerHTML =
+        cur.paramBasis === 'active'
+          ? '<strong>Sparse Efficiency Core</strong>Fewest active parameters per Intelligence point (B/pt), tracking MoE compute efficiency.'
+          : '<strong>Compact Hardware Core</strong>Fewest total parameters per Intelligence point (B/pt), tracking local VRAM efficiency.';
+    } else {
+      tip.innerHTML =
+        '<strong>Frontier Core</strong>Highest Intelligence Index achieved at this moment, climbing toward AGI &amp; ASI.';
+    }
   }
   placeTip(motion.pointerX, motion.pointerY);
   tip.classList.add('is-visible');
@@ -112,19 +133,25 @@ function setHelixHoverTip(release: TimedRelease | null) {
   const cur = scene.helixState();
   const inCost = cur.view !== 'full' && cur.lens === 'cost';
   const inTask = inCost && cur.costBasis === 'task';
+  const inOpen = cur.view !== 'full' && cur.lens === 'open';
   const cpt = inCost ? costPerIndex(release) : null;
-  const key = `helix:${release.id}:${inTask ? 'task' : inCost ? 'cost' : 'idx'}`;
+  const ppi = inOpen ? paramsPerIndex(release, cur.paramBasis) : null;
+  const key = `helix:${release.id}:${inTask ? 'task' : inCost ? 'cost' : inOpen ? `open-${cur.paramBasis}` : 'idx'}`;
   app.classList.add('is-hovering');
   if (tipFor !== key) {
     tipFor = key;
     tip.style.setProperty('--tip-accent', orgMeta(release.lab).color);
-    const costPart =
-      inTask && release.costPerTaskUsd !== null && release.costPerTaskUsd !== undefined
-        ? ` · ${formatTaskCost(release.costPerTaskUsd)}/task`
-        : cpt !== null
-          ? ` · ${formatCostPerPt(cpt)}/pt`
-          : '';
-    tip.innerHTML = `<strong>${release.model}</strong>${formatIsoDate(release.date)} · IDX ${release.index}${costPart}`;
+    let extraPart = '';
+    if (inTask && release.costPerTaskUsd !== null && release.costPerTaskUsd !== undefined) {
+      extraPart = ` · ${formatTaskCost(release.costPerTaskUsd)}/task`;
+    } else if (cpt !== null) {
+      extraPart = ` · ${formatCostPerPt(cpt)}/pt`;
+    } else if (inOpen && ppi !== null) {
+      const pVal = cur.paramBasis === 'active' ? release.activeParamsB : release.totalParamsB;
+      const pLabel = pVal ? `${formatParamSize(pVal)}${cur.paramBasis === 'active' ? ' act' : ''}` : '';
+      extraPart = pLabel ? ` · ${pLabel} (${formatParamsPerPt(ppi)})` : ` · ${formatParamsPerPt(ppi)}`;
+    }
+    tip.innerHTML = `<strong>${release.model}</strong>${formatIsoDate(release.date)} · IDX ${release.index}${extraPart}`;
   }
   placeTip(motion.pointerX, motion.pointerY);
   tip.classList.add('is-visible');
@@ -262,6 +289,7 @@ const scene = createScene(canvas, motion, {
   onHelixSelect(release) {
     void sound.start();
     syncSoundUi();
+    autoSwitchedFromId = null;
     const idx = TIMED_RELEASES.findIndex((r) => r.id === release.id);
     sound.chime(Math.max(0, idx));
     scene.setHelixState({ selectedId: release.id });
@@ -270,6 +298,7 @@ const scene = createScene(canvas, motion, {
     scheduleHashSync(true);
   },
   onHelixEmptyClick() {
+    autoSwitchedFromId = null;
     const cur = scene.helixState();
     if (cur.selectedId !== null || cur.soloLab !== null || helixUi.isCardOpen()) {
       scene.setHelixState({ selectedId: null, soloLab: null });
@@ -287,7 +316,7 @@ const scene = createScene(canvas, motion, {
   onHelixCoreClick() {
     const cur = scene.helixState();
     const effLens = effectiveLensOf(cur);
-    const active = activeReleasesAt(cur.t, effLens);
+    const active = activeReleasesAt(cur.t, effLens, cur.paramBasis);
     let leader: TimedRelease | null = null;
     if (effLens === 'cost') {
       let bestCost = Infinity;
@@ -295,6 +324,15 @@ const scene = createScene(canvas, motion, {
         const c = cur.costBasis === 'task' ? taskCostPerIndex(r) : costPerIndex(r);
         if (c !== null && c < bestCost) {
           bestCost = c;
+          leader = r;
+        }
+      }
+    } else if (effLens === 'open') {
+      let bestPpi = Infinity;
+      for (const r of active) {
+        const p = paramsPerIndex(r, cur.paramBasis);
+        if (p !== null && p < bestPpi) {
+          bestPpi = p;
           leader = r;
         }
       }
@@ -310,6 +348,7 @@ const scene = createScene(canvas, motion, {
     }
     if (!leader) leader = latestReleaseAt(cur.t, null, effLens);
     if (!leader) return;
+    autoSwitchedFromId = null;
     void sound.start();
     syncSoundUi();
     const idx = TIMED_RELEASES.findIndex((r) => r.id === leader.id);
@@ -326,6 +365,7 @@ const scene = createScene(canvas, motion, {
 
 function stepHelixMilestone(delta: -1 | 1) {
   helixUi.setPlaying(false);
+  autoSwitchedFromId = null;
   const cur = scene.helixState();
   const effLens = effectiveLensOf(cur);
   const base = releasesForLens(effLens);
@@ -347,12 +387,14 @@ function stepHelixMilestone(delta: -1 | 1) {
 const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onScrub(t, nearest) {
     helixUi.setPlaying(false);
+    autoSwitchedFromId = null;
     scene.setHelixState({ t, selectedId: nearest.id });
     helixUi.sync(scene.helixState());
     scheduleHashSync(false);
   },
   onSelectRelease(release) {
     helixUi.setPlaying(false);
+    autoSwitchedFromId = null;
     scene.setHelixState({ t: release.t, selectedId: release.id });
     helixUi.sync(scene.helixState());
     scheduleHashSync(true);
@@ -365,11 +407,16 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   },
   onClickLab(lab: LabId) {
     helixUi.setPlaying(false);
+    autoSwitchedFromId = null;
     const cur = scene.helixState();
-    const activeRel = labActiveReleaseAt(lab, cur.t, effectiveLensOf(cur));
+    const effLens = effectiveLensOf(cur);
+    const activeRel = labActiveReleaseAt(lab, cur.t, effLens, cur.paramBasis);
     if (!activeRel) {
-      // Lab did not exist yet at date t: jump straight to its first release!
-      const first = labFirstRelease(lab);
+      // Lab did not exist yet at date t (or has no open-weight releases in Open Weights lens)
+      const first =
+        effLens === 'open'
+          ? releasesForLens('open').find((r) => r.lab === lab) ?? null
+          : labFirstRelease(lab);
       if (!first) return;
       scene.setHelixState({ t: first.t, selectedId: first.id, soloLab: null });
       if (window.innerWidth > 900) helixUi.setCardOpen(true);
@@ -397,18 +444,66 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
   onChangeLens(lens: HelixLens) {
     const cur = scene.helixState();
     let nextSelectedId = cur.selectedId;
-    if (cur.selectedId) {
+    let nextSoloLab = cur.soloLab;
+    if (lens === 'open' && nextSoloLab) {
+      const hasOpen = releasesForLens('open').some((r) => r.lab === nextSoloLab);
+      if (!hasOpen) nextSoloLab = null;
+    }
+    if (lens !== 'open' && autoSwitchedFromId) {
+      const restored = TIMED_RELEASES.find((r) => r.id === autoSwitchedFromId);
+      if (
+        restored &&
+        (lens === 'intelligence'
+          ? restored.lensOnly === undefined
+          : restored.blendedPricePerM !== null && restored.lensOnly !== 'open')
+      ) {
+        nextSelectedId = restored.id;
+        autoSwitchedFromId = null;
+      }
+    }
+    if (nextSelectedId && nextSelectedId === cur.selectedId) {
       const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
-      if (sel && sel.lab !== 'foundations') {
-        if (lens === 'intelligence' && sel.lensOnly === 'cost') {
-          nextSelectedId = labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id ?? nextSelectedId;
-        } else if (lens === 'cost' && sel.blendedPricePerM === null) {
-          const priced = labActiveReleaseAt(sel.lab, cur.t, 'cost');
-          if (priced && priced.blendedPricePerM !== null) nextSelectedId = priced.id;
+      if (sel) {
+        if (lens === 'intelligence' && sel.lensOnly !== undefined) {
+          nextSelectedId =
+            (sel.lab !== 'foundations' ? labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id : null) ??
+            DEFAULT_INTELLIGENCE_ID;
+        } else if (lens === 'cost' && (sel.blendedPricePerM === null || sel.lensOnly === 'open')) {
+          const priced = sel.lab !== 'foundations' ? labActiveReleaseAt(sel.lab, cur.t, 'cost') : null;
+          if (priced && priced.blendedPricePerM !== null) {
+            nextSelectedId = priced.id;
+          } else {
+            const activePriced = activeReleasesAt(cur.t, 'cost').filter((r) => r.blendedPricePerM !== null);
+            if (activePriced.length > 0) nextSelectedId = activePriced[activePriced.length - 1].id;
+          }
+          if (nextSelectedId !== cur.selectedId && !autoSwitchedFromId) {
+            autoSwitchedFromId = cur.selectedId;
+          }
+        } else if (lens === 'open' && (!sel.openWeights || paramsPerIndex(sel, cur.paramBasis) === null)) {
+          const labOpen =
+            sel.lab !== 'foundations' ? labActiveReleaseAt(sel.lab, cur.t, 'open', cur.paramBasis) : null;
+          if (labOpen) {
+            nextSelectedId = labOpen.id;
+          } else {
+            const activeOpen = activeReleasesAt(cur.t, 'open', cur.paramBasis);
+            let bestOpen: TimedRelease | null = null;
+            let bestPpi = Infinity;
+            for (const r of activeOpen) {
+              const p = paramsPerIndex(r, cur.paramBasis);
+              if (p !== null && p < bestPpi) {
+                bestPpi = p;
+                bestOpen = r;
+              }
+            }
+            nextSelectedId = bestOpen?.id ?? latestReleaseAt(cur.t, null, 'open').id;
+          }
+          if (nextSelectedId !== cur.selectedId && !autoSwitchedFromId) {
+            autoSwitchedFromId = cur.selectedId;
+          }
         }
       }
     }
-    scene.setHelixState({ lens, selectedId: nextSelectedId });
+    scene.setHelixState({ lens, selectedId: nextSelectedId, soloLab: nextSoloLab });
     syncHelixUi();
     scheduleHashSync(true);
   },
@@ -417,13 +512,39 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
     syncHelixUi();
     scheduleHashSync(true);
   },
+  onChangeParamBasis(paramBasis: HelixParamBasis) {
+    const cur = scene.helixState();
+    let nextSelectedId = cur.selectedId;
+    if (cur.lens === 'open' && cur.selectedId) {
+      const activeOpen = activeReleasesAt(cur.t, 'open', paramBasis);
+      if (!activeOpen.some((r) => r.id === cur.selectedId)) {
+        const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
+        const replacement =
+          (sel && sel.lab !== 'foundations'
+            ? labActiveReleaseAt(sel.lab, cur.t, 'open', paramBasis)
+            : null) ?? activeOpen[0];
+        if (replacement) nextSelectedId = replacement.id;
+      }
+    }
+    scene.setHelixState({ paramBasis, selectedId: nextSelectedId });
+    syncHelixUi();
+    scheduleHashSync(true);
+  },
   onChangeView(view: HelixView) {
     const cur = scene.helixState();
     let nextSelectedId = cur.selectedId;
-    if (view === 'full' && cur.selectedId) {
+    if (view === 'full' && autoSwitchedFromId) {
+      const restored = TIMED_RELEASES.find((r) => r.id === autoSwitchedFromId);
+      if (restored && restored.lensOnly === undefined) {
+        nextSelectedId = restored.id;
+        autoSwitchedFromId = null;
+      }
+    } else if (view === 'full' && cur.selectedId) {
       const sel = TIMED_RELEASES.find((r) => r.id === cur.selectedId);
-      if (sel && sel.lab !== 'foundations' && sel.lensOnly === 'cost') {
-        nextSelectedId = labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id ?? nextSelectedId;
+      if (sel && sel.lensOnly !== undefined) {
+        nextSelectedId =
+          (sel.lab !== 'foundations' ? labActiveReleaseAt(sel.lab, cur.t, 'intelligence')?.id : null) ??
+          DEFAULT_INTELLIGENCE_ID;
       }
     }
     scene.setHelixState({ view, selectedId: nextSelectedId });
@@ -455,13 +576,14 @@ const helixUi = createHelixUi(helixUiRoot, scene.helixState(), {
 helixUiReady = true;
 
 // ------------------------------------------------------------ URL hash deep-linking
-const DEFAULT_HELIX_ID = TIMED_RELEASES[TIMED_RELEASES.length - 1].id;
+const DEFAULT_HELIX_ID = DEFAULT_INTELLIGENCE_ID;
 let hashSyncTimer = 0;
 
 interface ParsedHelixHash {
   view: HelixView;
   lens: HelixLens;
   costBasis: HelixCostBasis;
+  paramBasis: HelixParamBasis;
   selectedId: string | null;
   soloLab: LabId | null;
   t: number;
@@ -480,10 +602,14 @@ function parseHelixHash(rawHash: string): ParsedHelixHash | null {
     ? TIMED_RELEASES.find((r) => r.id === modelParam) ?? null
     : null;
   const costBasis: HelixCostBasis = params.get('basis') === 'task' ? 'task' : 'token';
+  const paramBasis: HelixParamBasis = params.get('params') === 'active' ? 'active' : 'total';
+  const lensParam = params.get('lens');
   const lens: HelixLens =
-    params.get('lens') === 'cost' || costBasis === 'task' || matchedModel?.lensOnly === 'cost'
-      ? 'cost'
-      : 'intelligence';
+    lensParam === 'open' || params.get('params') === 'active' || matchedModel?.lensOnly === 'open'
+      ? 'open'
+      : lensParam === 'cost' || costBasis === 'task' || matchedModel?.lensOnly === 'cost'
+        ? 'cost'
+        : 'intelligence';
 
   const soloParam = params.get('solo');
   const soloLab: LabId | null =
@@ -502,16 +628,33 @@ function parseHelixHash(rawHash: string): ParsedHelixHash | null {
     t = 1;
   }
 
-  const selectedId = matchedModel
-    ? matchedModel.id
-    : tParam !== null
-      ? latestReleaseAt(t, soloLab).id
-      : DEFAULT_HELIX_ID;
+  const effLens: HelixLens = view === 'full' ? 'intelligence' : lens;
+  let selectedId: string;
+  if (matchedModel) {
+    selectedId = matchedModel.id;
+  } else if (effLens === 'open') {
+    const activeOpen = activeReleasesAt(t, 'open', paramBasis);
+    let bestOpen: TimedRelease | null = null;
+    let bestPpi = Infinity;
+    for (const r of activeOpen) {
+      const p = paramsPerIndex(r, paramBasis);
+      if (p !== null && p < bestPpi) {
+        bestPpi = p;
+        bestOpen = r;
+      }
+    }
+    selectedId = bestOpen?.id ?? latestReleaseAt(t, soloLab, 'open').id;
+  } else if (tParam !== null) {
+    selectedId = latestReleaseAt(t, soloLab, effLens).id;
+  } else {
+    selectedId = DEFAULT_HELIX_ID;
+  }
 
   return {
     view,
     lens,
     costBasis,
+    paramBasis,
     selectedId,
     soloLab,
     t,
@@ -525,6 +668,7 @@ function buildHelixHash(): string {
   if (cur.view !== 'present') parts.push(`view=${cur.view}`);
   if (cur.lens !== 'intelligence') parts.push(`lens=${cur.lens}`);
   if (cur.lens === 'cost' && cur.costBasis === 'task') parts.push('basis=task');
+  if (cur.lens === 'open' && cur.paramBasis === 'active') parts.push('params=active');
   if (cur.soloLab) parts.push(`solo=${cur.soloLab}`);
   if (cur.t < 0.995) parts.push(`t=${cur.t.toFixed(2)}`);
   if (cur.selectedId && cur.selectedId !== DEFAULT_HELIX_ID) {
@@ -604,6 +748,7 @@ function applyHashFromLocation(instant: boolean) {
       view: parsed.view,
       lens: parsed.lens,
       costBasis: parsed.costBasis,
+      paramBasis: parsed.paramBasis,
       selectedId: parsed.selectedId,
       soloLab: parsed.soloLab,
       t: parsed.t,
@@ -745,6 +890,7 @@ if (infoPopover) {
     <section class="info-section">
       <p><strong>AA v5.1</strong> uses primary Artificial Analysis Intelligence Index v5.1 scores (late 2026); <strong>Normalized est.</strong> cross-walks 2012-early 2026 milestones onto the same scale.</p>
       <p><code>Blended $/1M</code> = (3 &times; input + output) &divide; 4. <code>$/pt</code> = Blended &divide; Index (<code>vs GPT-4</code> baseline at <code>$2.68/pt</code>). <code>AA Index Task</code> = weighted USD per AA v5.1 task, including thinking tokens and caching.</p>
+      <p><strong>Open Weights</strong> ranks disclosed open-weight models by <code>B/pt</code> (parameters &divide; Index): <code>Total</code> tracks local VRAM footprint, while <code>Active</code> tracks sparse MoE inference compute.</p>
       <p>The time axis compresses 2012-Mar 2023 (28%) to preserve 2023-2026 release detail (72%).</p>
     </section>
     <section class="info-section">

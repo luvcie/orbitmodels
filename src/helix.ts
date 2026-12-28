@@ -20,14 +20,18 @@ import {
   activeReleasesAt,
   costPerIndex,
   formatCostPerPt,
+  formatParamSize,
+  formatParamsPerPt,
   formatTaskCost,
   isCommercialLab,
   labFirstReleaseT,
   orgMeta,
+  paramsPerIndex,
   releasesForLens,
   smoothFrontierAt,
   taskCostPerIndex,
   type LabId,
+  type ParamBasis,
   type TimedRelease,
 } from './data/releases';
 import { DEEPSEEK_CX, DEEPSEEK_CZ, type Vec3 } from './orbitSystem';
@@ -46,8 +50,9 @@ export type BrandIconKind =
   | 'minimax'
   | 'nvidia';
 
-export type HelixLens = 'intelligence' | 'cost';
+export type HelixLens = 'intelligence' | 'cost' | 'open';
 export type HelixCostBasis = 'token' | 'task';
+export type HelixParamBasis = ParamBasis;
 export type HelixView = 'present' | 'full';
 
 export interface HelixState {
@@ -57,6 +62,7 @@ export interface HelixState {
   soloLab: LabId | null;
   lens: HelixLens;
   costBasis: HelixCostBasis;
+  paramBasis: HelixParamBasis;
   view: HelixView;
 }
 
@@ -822,9 +828,9 @@ export function createHelixLayer(
   function computePresentTargets(
     state: HelixState,
   ): Map<string, { lab: LabId; release: TimedRelease; targetR: number }> {
-    const key = `${state.t.toFixed(4)}|${state.lens}|${state.costBasis}`;
+    const key = `${state.t.toFixed(4)}|${state.lens}|${state.costBasis}|${state.paramBasis}`;
     if (key === cachedTargetsKey) return cachedTargets;
-    const active = activeReleasesAt(state.t, state.lens);
+    const active = activeReleasesAt(state.t, state.lens, state.paramBasis);
     const map = new Map<string, { lab: LabId; release: TimedRelease; targetR: number }>();
     if (!active.length) {
       cachedTargetsKey = key;
@@ -843,6 +849,26 @@ export function createHelixLayer(
         if (!isCommercialLab(r.lab)) continue;
         const gap = Math.max(0, topIdx - r.index);
         const targetR = Math.min(MAX_R, INNER_R + gap * 2.45);
+        map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
+      }
+    } else if (state.lens === 'open') {
+      const disclosed = active.filter((r) => paramsPerIndex(r, state.paramBasis) !== null);
+      if (!disclosed.length) {
+        cachedTargetsKey = key;
+        cachedTargets = map;
+        return map;
+      }
+      let minP = Infinity;
+      for (const r of disclosed) {
+        const p = paramsPerIndex(r, state.paramBasis)!;
+        if (p < minP) minP = p;
+      }
+      const floor = Math.max(0.05, minP);
+      const radialGain = state.paramBasis === 'active' ? 54 : 28.5;
+      for (const r of disclosed) {
+        if (!isCommercialLab(r.lab)) continue;
+        const logRatio = Math.max(0, Math.log10(paramsPerIndex(r, state.paramBasis)! / floor));
+        const targetR = Math.min(MAX_R, INNER_R + logRatio * radialGain);
         map.set(slotKeyFor(r.lab, r.id), { lab: r.lab, release: r, targetR });
       }
     } else if (state.costBasis === 'task') {
@@ -1098,9 +1124,13 @@ export function createHelixLayer(
         const metricText =
           state.lens === 'intelligence'
             ? `${info.release.index}`
-            : state.costBasis === 'task'
-              ? `${formatTaskCost(info.release.costPerTaskUsd)} / task`
-              : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
+            : state.lens === 'open'
+              ? state.paramBasis === 'active'
+                ? `${formatParamSize(info.release.activeParamsB)} act · ${formatParamsPerPt(paramsPerIndex(info.release, 'active'))}`
+                : `${formatParamSize(info.release.totalParamsB)} · ${formatParamsPerPt(paramsPerIndex(info.release, 'total'))}`
+              : state.costBasis === 'task'
+                ? `${formatTaskCost(info.release.costPerTaskUsd)} / task`
+                : `${formatCostPerPt(costPerIndex(info.release))} / pt`;
 
         nextActive.push({
           slotKey,
