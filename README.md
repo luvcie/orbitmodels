@@ -4,7 +4,7 @@
 
 An interactive 3D space observatory of the AI model race with two complementary
 views: the viral **Cycle** hype-cycle meme orrery and a **2012-2026 Helix**
-historical time machine across **11 frontier labs** and **40 source-cited
+historical time machine across **12 frontier labs** and **44 source-cited
 milestones**.
 
 Built with Bun, Vite 8, TypeScript, and Three.js. Every starfield, orbital
@@ -39,7 +39,7 @@ A faithful 3D orbital realization of the three-cycle AI model race diagram:
 ### 2. Helix Mode (2012-2026 Time Machine)
 
 Press `H` or click **Helix** in the top-right switcher to enter a chronological
-3D observatory spanning AlexNet (2012) through late 2026 across **11 commercial
+3D observatory spanning AlexNet (2012) through late 2026 across **12 commercial
 frontier labs** (OpenAI, Anthropic, Google DeepMind, Meta AI, DeepSeek, Alibaba
 Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
 **Foundations** milestones:
@@ -55,7 +55,7 @@ Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
   - **Cost / Intelligence** re-orbits models by dollars per intelligence point
     using 3:1 blended API pricing, exposing how open-weights and efficiency
     releases compress frontier inference cost.
-- **Timeline Scrubber & Frontier Chart:** Scrub continuously across 40
+- **Timeline Scrubber & Frontier Chart:** Scrub continuously across 44
   milestones, hit Play (`1x` / speed toggle) to watch labs enter and leapfrog,
   compare the overall frontier curve against the open-weights frontier curve,
   and click any lab pill to inspect or solo its trajectory.
@@ -67,7 +67,7 @@ Qwen, xAI, Moonshot Kimi, MiniMax, Z.ai GLM, Mistral AI) plus academic
 
 ## Methodology & Data Sources
 
-All 40 milestones live in [`src/data/releases.ts`](src/data/releases.ts):
+All 44 milestones live in [`src/data/releases.ts`](src/data/releases.ts):
 
 - **Capability Scale:** Scores are aligned to the **Artificial Analysis
   Intelligence Index v5.1** scale. Contemporary benchmarked releases are tagged

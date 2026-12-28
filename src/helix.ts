@@ -43,7 +43,8 @@ export type BrandIconKind =
   | 'glm'
   | 'mistral'
   | 'meta'
-  | 'minimax';
+  | 'minimax'
+  | 'nvidia';
 
 export type HelixLens = 'intelligence' | 'cost';
 export type HelixCostBasis = 'token' | 'task';
@@ -145,6 +146,7 @@ const LAB_ORBITS: Record<LabId, OrbitalElements> = {
   glm:       { ecc: 0, inc:  0.06,  node: 5.50, peri: 5.00, phase0: 0.15 },
   mistral:   { ecc: 0, inc: -0.075, node: 2.10, peri: 1.30, phase0: 0.35 },
   xai:       { ecc: 0, inc:  0.095, node: 4.20, peri: 3.70, phase0: 0.65 },
+  nvidia:    { ecc: 0, inc: -0.065, node: 0.55, peri: 0.50, phase0: 0.25 },
 };
 
 function keplerPoint(
@@ -628,6 +630,7 @@ export function createHelixLayer(
     mistral:   { dr: 8,  dp: -0.42 },
     minimax:   { dr: 8,  dp: -0.15 },
     xai:       { dr: 10, dp: -0.35 },
+    nvidia:    { dr: 9,  dp: 0.42 },
   };
 
   const fullLabPosAt = (labId: LabId, u: number): Vec3 => {

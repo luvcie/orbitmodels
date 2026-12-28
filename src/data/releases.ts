@@ -14,7 +14,8 @@ export type LabId =
   | 'kimi'
   | 'minimax'
   | 'glm'
-  | 'mistral';
+  | 'mistral'
+  | 'nvidia';
 
 export type ReleaseOrgId = LabId | 'foundations';
 
@@ -38,7 +39,8 @@ export interface LabMeta extends OrgMeta {
     | 'kimi'
     | 'minimax'
     | 'glm'
-    | 'mistral';
+    | 'mistral'
+    | 'nvidia';
   /** Evenly spaced angular lane around the golden frontier core (radians). */
   laneAngle: number;
   /** Smooth corkscrew orbital radius in Full Helix view (world units). */
@@ -89,7 +91,7 @@ export interface ReleaseEntry {
 }
 
 const TAU = Math.PI * 2;
-const lane = (slot: number) => (slot / 11) * TAU + 0.35;
+const lane = (slot: number) => (slot / 12) * TAU + 0.35;
 
 export const FOUNDATIONS_META: OrgMeta = {
   id: 'foundations',
@@ -232,6 +234,18 @@ export const LABS: Record<LabId, LabMeta> = {
     helixPhase: 5.75,
     core6: false,
   },
+  nvidia: {
+    id: 'nvidia',
+    name: 'NVIDIA',
+    org: 'NVIDIA',
+    color: '#82c91e',
+    icon: 'nvidia',
+    laneAngle: lane(11),
+    helixRadius: 50,
+    helixTurns: 2.18,
+    helixPhase: 3.95,
+    core6: false,
+  },
 };
 
 export function orgMeta(id: ReleaseOrgId): OrgMeta {
@@ -254,6 +268,7 @@ export const LAB_ORDER: readonly LabId[] = [
   'minimax',
   'glm',
   'mistral',
+  'nvidia',
 ];
 
 export const RELEASES: readonly ReleaseEntry[] = [
@@ -554,6 +569,25 @@ export const RELEASES: readonly ReleaseEntry[] = [
     ],
   },
   {
+    id: 'nemotron-4-340b',
+    date: '2024-06-14',
+    lab: 'nvidia',
+    model: 'Nemotron-4 340B',
+    shortLabel: 'Nemotron-4',
+    index: 18,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '340B Dense',
+    compute: '9T tokens (6144 H100)',
+    pricePerM: '$4.20 / $4.20 (NIM)',
+    blendedPricePerM: 4.2,
+    summary: 'Open-access 340B Base, Instruct, and Reward family built to power synthetic training pipelines and open post-training.',
+    sources: [
+      { label: 'arXiv:2406.11704', url: 'https://arxiv.org/abs/2406.11704' },
+      { label: 'Hugging Face', url: 'https://huggingface.co/nvidia/Nemotron-4-340B-Instruct' },
+    ],
+  },
+  {
     id: 'llama-3-1-405b',
     date: '2024-07-23',
     lab: 'meta',
@@ -803,6 +837,26 @@ export const RELEASES: readonly ReleaseEntry[] = [
     sources: [
       { label: 'Hugging Face', url: 'https://huggingface.co/Qwen/Qwen3.5-397B-A17B' },
       { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/qwen3-5-397b-a17b' },
+    ],
+  },
+  {
+    id: 'nemotron-3-ultra',
+    date: '2026-06-04',
+    lab: 'nvidia',
+    model: 'Nemotron 3 Ultra',
+    shortLabel: 'Nemotron 3 Ultra',
+    landmark: true,
+    index: 35,
+    indexBasis: 'Normalized est.',
+    openWeights: true,
+    params: '550B / 55B active MoE',
+    compute: '1M ctx, Mamba-2 + LatentMoE',
+    pricePerM: '$0.60 / $2.40 (Hosted)',
+    blendedPricePerM: 1.05,
+    summary: 'Leading US open-weight hybrid Mamba-2 + LatentMoE (550B/55B active, NVFP4/BF16) delivering 300+ tok/s throughput across coding and agentic reasoning.',
+    sources: [
+      { label: 'Hugging Face', url: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16' },
+      { label: 'AA Model Page', url: 'https://artificialanalysis.ai/models/nvidia-nemotron-3-ultra' },
     ],
   },
   {

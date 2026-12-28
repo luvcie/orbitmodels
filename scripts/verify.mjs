@@ -361,9 +361,9 @@ check(
   `view=${h1.view} elev=${fmt(h1.elev)} yaw=${fmt(h1.yaw)}`,
 );
 check(
-  'Dec 2026 shows all 11 active orbiting models and 3D labels on exact primary-source AA v5.1 scores',
-  h1.activeCount === 11 &&
-    h1.visibleModelLabels === 11 &&
+  'Dec 2026 shows all 12 active orbiting models and 3D labels on exact primary-source AA v5.1 / normalized scores',
+  h1.activeCount === 12 &&
+    h1.visibleModelLabels === 12 &&
     h1.byModel['Claude Opus 5.6'] === 65 &&
     h1.byModel['GPT-6.3 Astra'] === 61 &&
     h1.byModel['Gemini 4 Neon'] === 59 &&
@@ -374,6 +374,7 @@ check(
     h1.byModel['Qwen4-Max'] === 39 &&
     h1.byModel['GLM-5.4'] === 37 &&
     h1.byModel['Mistral 5 Flash'] === 37 &&
+    h1.byModel['Nemotron 3 Ultra'] === 35 &&
     h1.byModel['Grok 4.7'] === 34,
   JSON.stringify(h1.byModel),
 );
@@ -412,8 +413,8 @@ check(
   h1.sources.join(', '),
 );
 check(
-  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 11-lab legend, and 1x speed button',
-  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 11 && h1.speedText === '1x',
+  'Toolbar has Present|Full Helix + Intelligence|Cost toggles, 12-lab legend, and 1x speed button',
+  h1.viewCount === 2 && h1.lensCount === 2 && h1.legendCount === 12 && h1.speedText === '1x',
   `views=${h1.viewCount} lens=${h1.lensCount} labs=${h1.legendCount} speed=${h1.speedText}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/10-helix-present.png` });
@@ -429,7 +430,7 @@ const tilted = await hPage.evaluate(() => ({
 }));
 check(
   'Tilting sideways to elev=0.28 reveals 3D helical wakes cleanly',
-  near(tilted.elev, 0.28, 0.03) && tilted.activeCount === 11,
+  near(tilted.elev, 0.28, 0.03) && tilted.activeCount === 12,
   `elev=${fmt(tilted.elev)}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/11-helix-tilted.png` });
@@ -487,13 +488,13 @@ const h2012 = await hPage.evaluate(() => ({
   stepCount: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/40, IDX 1.0, zero commercial labs yet)',
+  'Scrubbing to Sep 2012 shows AlexNet (Foundations, 1/42, IDX 1.0, zero commercial labs yet)',
   h2012.activeCount === 0 &&
     h2012.cardModel === 'AlexNet' &&
     /Foundations/i.test(h2012.cardLab) &&
     /2012/.test(h2012.date) &&
     h2012.coreLabel.includes('1.0') &&
-    h2012.stepCount === '1/40',
+    h2012.stepCount === '1/42',
   `step=${h2012.stepCount} model=${h2012.cardModel} lab=${h2012.cardLab} date=${h2012.date} core=${h2012.coreLabel}`,
 );
 
@@ -519,13 +520,14 @@ const costLens = await hPage.evaluate(() => {
     gptMetric: byModel['GPT-6.3 Astra']?.metricText ?? '',
     metaR: byModel['Muse Glimmer 1.5']?.radius ?? 999,
     metaMetric: byModel['Muse Glimmer 1.5']?.metricText ?? '',
+    nvidiaMetric: byModel['Nemotron 3 Ultra']?.metricText ?? '',
     visibleLabels: [...document.querySelectorAll('.label-helix-model')].filter(
       (el) => parseFloat(el.style.opacity || '0') > 0.5,
     ).length,
   };
 });
 check(
-  'Cost / Intelligence lens shows all 12 priced models including both Mistral 5 Nano and Mistral 5 Flash plus Meta Muse Glimmer 1.5',
+  'Cost / Intelligence lens shows all 13 priced models including Mistral 5 Nano & Flash, Meta Muse Glimmer 1.5, and NVIDIA Nemotron 3 Ultra',
   costLens.lens === 'cost' &&
     costLens.nanoMetric.includes('$0.004') &&
     costLens.flashMetric.includes('$0.008') &&
@@ -533,11 +535,12 @@ check(
     costLens.flashR < costLens.gptR - 40 &&
     costLens.metaMetric.includes('$0.017') &&
     costLens.metaR < costLens.gptR - 30 &&
+    costLens.nvidiaMetric.includes('$0.030') &&
     costLens.subtitle.startsWith('Closer to core = lower $/Intelligence (blended $/1M)') &&
-    costLens.readout.includes('12 priced') &&
+    costLens.readout.includes('13 priced') &&
     costLens.readout.includes('vs GPT-4') &&
-    costLens.visibleLabels === 12,
-  `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
+    costLens.visibleLabels === 13,
+  `nanoR=${fmt(costLens.nanoR, 1)} (${costLens.nanoMetric}) flashR=${fmt(costLens.flashR, 1)} (${costLens.flashMetric}) meta=${costLens.metaMetric} nvidia=${costLens.nvidiaMetric} vs gptR=${fmt(costLens.gptR, 1)} (${costLens.gptMetric}) readout="${costLens.readout}" labels=${costLens.visibleLabels}`,
 );
 await hPage.screenshot({ path: `${SHOTS}/13-helix-cost.png` });
 
@@ -693,8 +696,8 @@ const stepped = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Prev button steps chronologically to Kimi K3.2 Flash (39/40)',
-  stepped.model.includes('Kimi K3.2 Flash') && stepped.count === '39/40',
+  'Prev button steps chronologically to Kimi K3.2 Flash (41/42)',
+  stepped.model.includes('Kimi K3.2 Flash') && stepped.count === '41/42',
   `${stepped.count}: ${stepped.model}`,
 );
 await hPage.click('#helix-next');
@@ -704,8 +707,8 @@ const steppedNext = await hPage.evaluate(() => ({
   count: document.getElementById('helix-step-count')?.textContent?.trim() ?? '',
 }));
 check(
-  'Next button steps forward to Claude Opus 5.6 (40/40)',
-  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '40/40',
+  'Next button steps forward to Claude Opus 5.6 (42/42)',
+  steppedNext.model.includes('Opus 5.6') && steppedNext.count === '42/42',
   `${steppedNext.count}: ${steppedNext.model}`,
 );
 
@@ -1063,7 +1066,7 @@ check(
   const maxTop = Math.max(...mHelix.legendTops);
   check(
     'bottom legend stays single-row horizontally scrollable on 360x780',
-    mHelix.legendTops.length === 11 && maxTop - minTop <= 4,
+    mHelix.legendTops.length === 12 && maxTop - minTop <= 4,
     `tops=${minTop}..${maxTop} dockH=${fmt(mHelix.dockBox.h, 0)}px`,
   );
 }
@@ -1087,9 +1090,9 @@ check(
       l.bottom <= mHelix.dockBox.top + 2,
   );
   check(
-    'all 11 3D Helix labels visible with zero pairwise or Frontier Core overlaps at 360x780',
-    mHelix.modelLabels.length === 11 && lblHits.length === 0 && inSafeZone,
-    `visible=${mHelix.modelLabels.length}/11 hits=[${lblHits.join('; ')}] inSafeZone=${inSafeZone}`,
+    'all 12 3D Helix labels visible with zero pairwise or Frontier Core overlaps at 360x780',
+    mHelix.modelLabels.length === 12 && lblHits.length === 0 && inSafeZone,
+    `visible=${mHelix.modelLabels.length}/12 hits=[${lblHits.join('; ')}] inSafeZone=${inSafeZone}`,
   );
 }
 

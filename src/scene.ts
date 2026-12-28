@@ -117,6 +117,7 @@ function makeBrandTexture(
     mistral: ['rgba(255,111,76,0.36)', 'rgba(245,158,11,0.09)'],
     meta: ['rgba(46,168,255,0.34)', 'rgba(4,103,223,0.09)'],
     minimax: ['rgba(242,85,122,0.34)', 'rgba(231,53,98,0.09)'],
+    nvidia: ['rgba(130,201,30,0.36)', 'rgba(118,185,0,0.10)'],
   };
   const [h0, h1] = haloSpec[kind];
   const halo = ctx.createRadialGradient(half, half, size * 0.05, half, half, half * 0.96);
@@ -222,6 +223,12 @@ function makeBrandTexture(
     grad.addColorStop(0.5, '#f2557a');
     grad.addColorStop(1, '#d92658');
     drawSimpleIcon('minimax', grad, 0.68);
+  } else if (kind === 'nvidia') {
+    const grad = ctx.createLinearGradient(half - size * 0.34, half - size * 0.24, half + size * 0.34, half + size * 0.24);
+    grad.addColorStop(0, '#b2f252');
+    grad.addColorStop(0.5, '#82c91e');
+    grad.addColorStop(1, '#5d9b00');
+    drawSimpleIcon('nvidia', grad, 0.72);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -797,6 +804,7 @@ export function createScene(
     mistral: makeBrandTexture('mistral', 256, false),
     meta: makeBrandTexture('meta', 256, false),
     minimax: makeBrandTexture('minimax', 256, false),
+    nvidia: makeBrandTexture('nvidia', 256, false),
   };
 
   // ---- 3D Helical Vortex layer (hidden in Cycle mode, unfurls smoothly in Helix mode)
