@@ -2012,7 +2012,7 @@ export function createScene(
           if (p !== null && p < bestP) bestP = p;
         }
         if (Number.isFinite(bestP)) {
-          coreTitleText = helixState.paramBasis === 'active' ? 'SPARSE KING' : 'COMPACT KING';
+          coreTitleText = helixState.paramBasis === 'active' ? 'MIN ACTIVE' : 'MIN TOTAL';
           coreScoreText = formatParamsPerPt(bestP);
         } else {
           coreTitleText = 'OPEN WEIGHTS';

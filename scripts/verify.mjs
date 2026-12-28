@@ -617,7 +617,7 @@ check(
     !openTotal.hasClosed &&
     openTotal.doryR < openTotal.qwen27R &&
     openTotal.qwen27R < openTotal.kimiR - 40 &&
-    openTotal.core.includes('COMPACT KING') &&
+    openTotal.core.includes('MIN TOTAL') &&
     openTotal.readout.includes('open models') &&
     openTotal.count >= 10,
   `count=${openTotal.count} doryR=${fmt(openTotal.doryR, 1)} qwen27R=${fmt(openTotal.qwen27R, 1)} glimmerR=${fmt(openTotal.glimmerR, 1)} kimiR=${fmt(openTotal.kimiR, 1)} core="${openTotal.core}"`,
@@ -641,7 +641,7 @@ const openActive = await hPage.evaluate(() => {
 check(
   'Open Weights lens (Active) pulls sparse MoEs (Nemotron 3.5 Lightning 3B, Mistral 5 Nano 6.7B, DeepSeek-V4.1 12B) inside dense 30B models',
   openActive.paramBasis === 'active' &&
-    openActive.core.includes('SPARSE KING') &&
+    openActive.core.includes('MIN ACTIVE') &&
     openActive.lightningR < openActive.glimmerR - 30 &&
     openActive.nanoR < openActive.glimmerR - 20 &&
     openActive.deepseekR < openActive.glimmerR - 15,
